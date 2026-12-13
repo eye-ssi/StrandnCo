@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { JacohTulipIcon } from '@/components/JacohLogo';
 import { useAuth } from '@/context/AuthContext';
-import { getAlertSummary } from '@/lib/alertsService';
+import { fetchAlertSummaryFromSupabase, getAlertSummary } from '@/lib/alertsService';
 import { getOnlineOrders } from '@/lib/orderService';
 
 interface NavItem {
@@ -63,11 +63,12 @@ export function AdminSidebar() {
 
   useEffect(() => {
     const refresh = () => {
-      setLowStockCount(getAlertSummary().totalAlertCount);
+      void fetchAlertSummaryFromSupabase().then((s) => setLowStockCount(s.totalAlertCount));
       setPendingOrdersCount(
         getOnlineOrders().filter((o) => o.orderStatus === 'pending').length
       );
     };
+    refresh();
     const interval = setInterval(refresh, 5000);
     window.addEventListener('storage', refresh);
     return () => {

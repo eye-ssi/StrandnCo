@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { AdminLayout } from '@/components/admin/AdminLayout';
+import { fetchAlertSummaryFromSupabase } from '@/lib/alertsService';
+import { supabase } from '@/lib/supabase';
 import {
   ALL_PAYMENT_METHODS,
   CourierOption,
@@ -106,8 +108,8 @@ export function StoreSettings() {
       setError('All Receipt fields are required.');
       return;
     }
-    if (Number(lowStockThreshold) < 0 || Number.isNaN(Number(lowStockThreshold))) {
-      setError('Low-stock threshold must be 0 or higher.');
+    if (Number(lowStockThreshold) < 1 || Number.isNaN(Number(lowStockThreshold))) {
+      setError('Low-stock threshold must be at least 1.');
       return;
     }
     if (Number(freeShippingMinimum) < 0 || Number.isNaN(Number(freeShippingMinimum))) {
@@ -115,6 +117,15 @@ export function StoreSettings() {
       return;
     }
     saveStoreSettings(settings);
+    const token = localStorage.getItem('strand_portal_token') || '';
+    if (supabase && token) {
+      void supabase
+        .rpc('update_low_stock_threshold', {
+          p_token: token,
+          p_threshold: Number(lowStockThreshold),
+        })
+        .then(() => fetchAlertSummaryFromSupabase());
+    }
     showSaved('Receipt & threshold settings saved.');
   };
 

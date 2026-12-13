@@ -7,7 +7,11 @@ import { getProducts } from '@/lib/productService';
 import { getOnlineOrders } from '@/lib/orderService';
 import { getCustomers } from '@/lib/customerService';
 import { checkAndRunScheduledSync } from '@/lib/dailySyncService';
-import { getBellNotifications } from '@/lib/alertsService';
+import {
+  fetchAlertSummaryFromSupabase,
+  fetchBellNotificationsFromSupabase,
+  getBellNotifications,
+} from '@/lib/alertsService';
 
 export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
@@ -24,6 +28,9 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     checkAndRunScheduledSync();
+    void Promise.all([fetchBellNotificationsFromSupabase(), fetchAlertSummaryFromSupabase()]).then(
+      () => setLiveTick((t) => t + 1)
+    );
     const timer = setInterval(checkAndRunScheduledSync, 60000);
     const poll = setInterval(() => {
       const pendingCount = getOnlineOrders().filter((o) => o.orderStatus === 'pending').length;
@@ -202,6 +209,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
                             <p className="font-semibold text-[#221C1A]">{a.productName}</p>
                             <p className="text-[11px] text-stone-500">
                               {a.variantLabel} · {a.supplierName}
+                              {a.supplierPhone ? ` (${a.supplierPhone})` : ''}
                             </p>
                           </div>
                           <span

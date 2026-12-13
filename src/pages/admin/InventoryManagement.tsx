@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import AdminLayout from '@/components/admin/AdminLayout';
-import { getAlertSummary } from '@/lib/alertsService';
+import { fetchAlertSummaryFromSupabase, getAlertSummary } from '@/lib/alertsService';
 import { useAuth } from '@/context/AuthContext';
 import { getStoreSettings } from '@/lib/storeSettings';
 import { getProducts, ManagedProduct, syncProductsFromSupabase } from '@/lib/productService';
@@ -53,7 +53,8 @@ export function InventoryManagement() {
   const couriers = storeSettings.couriers;
 
   const [searchParams] = useSearchParams();
-  const alertSummary = useMemo(() => getAlertSummary(), []);
+  const [alertSummary, setAlertSummary] = useState(() => getAlertSummary());
+  const effectiveThreshold = alertSummary.threshold || lowStockThreshold;
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     const t = searchParams.get('tab');
     return t === 'orders' || t === 'received' || t === 'suppliers' ? t : 'list';
@@ -146,6 +147,7 @@ export function InventoryManagement() {
     void syncProductsFromSupabase().then(setProducts);
     void fetchStockOrdersFromSupabase().then(setStockOrders);
     void fetchStockReceivedFromSupabase().then(setReceivedLogs);
+    void fetchAlertSummaryFromSupabase().then(setAlertSummary);
     void loadPsgcData().then((data) => {
       if (data) {
         setPsgcData(data);
@@ -181,16 +183,16 @@ export function InventoryManagement() {
     if (!prod || !variant) return;
 
     const sup = suppliers.find((s) => s.id === prod.supplierId) || suppliers[0];
-    const suggestedQty = Math.max(10, lowStockThreshold * 2 - Number(variant.stock || 0));
+    const suggestedQty = Math.max(effectiveThreshold, effectiveThreshold * 3 - Number(variant.stock || 0));
 
     setActiveTab('orders');
     setShowOrderForm(true);
-    if (sup) {
+    if (sup && INBOUND_COURIERS.includes(sup.inboundCourier)) {
       setPoSupplierId(sup.id);
       setPoCourier(sup.inboundCourier);
     }
     setPoLines([{ productId: prod.id, unitCost: '', qtyByVariant: { [variant.id]: suggestedQty } }]);
-  }, [searchParams, isOwner, products, suppliers, lowStockThreshold]);
+  }, [searchParams, isOwner, products, suppliers, effectiveThreshold]);
 
   // Flatten variants for Inventory List
   const variantRows = useMemo(() => {
@@ -222,13 +224,13 @@ export function InventoryManagement() {
           stock: Number(v.stock),
           supplier: supName,
           courier: supCourier,
-          status: getStockStatus(Number(v.stock), lowStockThreshold),
+          status: getStockStatus(Number(v.stock), effectiveThreshold),
         });
       });
     });
 
     return rows;
-  }, [products, suppliers, lowStockThreshold]);
+  }, [products, suppliers, effectiveThreshold]);
 
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(variantRows.map((r) => r.category)))],
@@ -328,14 +330,16 @@ export function InventoryManagement() {
       return;
     }
 
-    const [orders, logs, prods] = await Promise.all([
+    const [orders, logs, prods, summary] = await Promise.all([
       fetchStockOrdersFromSupabase(),
       fetchStockReceivedFromSupabase(),
       syncProductsFromSupabase(),
+      fetchAlertSummaryFromSupabase(),
     ]);
     setStockOrders(orders);
     setReceivedLogs(logs);
     setProducts(prods);
+    setAlertSummary(summary);
     setShowOrderForm(false);
     setPoNotes('');
     setPoLines(products[0] ? [{ productId: products[0].id, unitCost: '', qtyByVariant: {} }] : []);
@@ -483,14 +487,16 @@ export function InventoryManagement() {
       setOrderActionError(res.error);
       return;
     }
-    const [orders, logs, prods] = await Promise.all([
+    const [orders, logs, prods, summary] = await Promise.all([
       fetchStockOrdersFromSupabase(),
       fetchStockReceivedFromSupabase(),
       syncProductsFromSupabase(),
+      fetchAlertSummaryFromSupabase(),
     ]);
     setStockOrders(orders);
     setReceivedLogs(logs);
     setProducts(prods);
+    setAlertSummary(summary);
     if (detailOrder?.id === receiveTarget.id) {
       setDetailOrder(orders.find((o) => o.id === receiveTarget.id) || null);
     }
@@ -793,7 +799,14 @@ export function InventoryManagement() {
                 className="bg-white rounded-2xl border border-[#EBE5DF] p-5 sm:p-6 space-y-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold text-[#221C1A]">New Stock Order</h2>
+                  <div>
+                    <h2 className="text-sm font-bold text-[#221C1A]">New Stock Order</h2>
+                    {searchParams.get('restock') && (
+                      <p className="text-[11px] text-stone-500 mt-0.5">
+                        Suggested qty rule: enough to reach 3× alert threshold ({effectiveThreshold * 3}), at least {effectiveThreshold}. Unit cost is required.
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={openAddSupplier}

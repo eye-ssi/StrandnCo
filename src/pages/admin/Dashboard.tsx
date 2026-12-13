@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import AdminLayout from '@/components/admin/AdminLayout';
 import { useAuth } from '@/context/AuthContext';
@@ -7,7 +7,7 @@ import { getOnlineOrders } from '@/lib/orderService';
 import { getWalkInSales } from '@/lib/salesService';
 import { getStoreSettings } from '@/lib/storeSettings';
 import { getOpenInquiriesCount } from '@/lib/feedbackService';
-import { getAlertSummary } from '@/lib/alertsService';
+import { fetchAlertSummaryFromSupabase, getAlertSummary } from '@/lib/alertsService';
 import { computeSalesAnalytics, getPeriodDateRange, toManilaDateStr } from '@/lib/analyticsService';
 
 type PeriodKey = 'Today' | 'Week' | 'Month';
@@ -49,7 +49,10 @@ export function Dashboard() {
   const placedToday = placedOrders.filter((o) => o.createdAt.split('T')[0] === todayStr);
   const todaysWalkInCount = walkInSales.filter((s) => s.createdAt.split('T')[0] === todayStr).length;
 
-  const alertSummary = useMemo(() => getAlertSummary(), []);
+  const [alertSummary, setAlertSummary] = useState(() => getAlertSummary());
+  useEffect(() => {
+    void fetchAlertSummaryFromSupabase().then(setAlertSummary);
+  }, []);
   const lowStockVariants = alertSummary.items;
 
   const recentOrders = useMemo(() => {
@@ -264,13 +267,13 @@ export function Dashboard() {
             </div>
             <div className="divide-y divide-stone-100 text-xs">
               {lowStockVariants.slice(0, 5).map((v) => (
-                <div key={v.sku} className="py-2.5 flex items-center justify-between gap-2">
+                <div key={v.sku} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-semibold text-[#221C1A]">{v.productName}</span>
                     <span className="text-stone-500 ml-1">({v.variantLabel})</span>
                     <span className="font-mono text-[10px] text-stone-400 ml-2">{v.sku}</span>
                     <p className="text-[10px] text-stone-500">
-                      Supplier: {v.supplierName} ({v.supplierPhone})
+                      Supplier: {v.supplierName} ({v.supplierPhone || '—'})
                     </p>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
@@ -283,12 +286,14 @@ export function Dashboard() {
                     >
                       {v.status} ({v.stock})
                     </span>
-                    <Link
-                      to={`/admin/inventory?tab=orders&restock=${v.productId}:${v.variantId}`}
-                      className="px-2.5 py-1 rounded-lg bg-[#B86544] text-white text-[10px] font-semibold hover:bg-[#a05537]"
-                    >
-                      Restock Now
-                    </Link>
+                    {isOwner && (
+                      <Link
+                        to={`/admin/inventory?tab=orders&restock=${v.productId}:${v.variantId}`}
+                        className="px-2.5 py-1 rounded-lg bg-[#B86544] text-white text-[10px] font-semibold hover:bg-[#a05537]"
+                      >
+                        Restock Now
+                      </Link>
+                    )}
                   </div>
                 </div>
               ))}
