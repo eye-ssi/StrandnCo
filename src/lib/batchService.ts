@@ -1,5 +1,6 @@
 import { getProducts, saveAllProducts } from './productService';
 import { logActivity } from './activityService';
+import { supabase } from './supabase';
 
 export interface InventoryBatch {
   id: string;
@@ -8,6 +9,7 @@ export interface InventoryBatch {
   variantId: string;
   sku: string;
   batchCode: string;
+  source?: 'Purchase order' | 'Opening' | 'Adjustment';
   dateReceived: string;
   initialQty: number;
   remainingQty: number;
@@ -178,43 +180,40 @@ export function syncVariantStockFromBatches(productId: string, variantId: string
   saveAllProducts(updated);
 }
 
-export function createBatchFromReceive(input: {
-  productId: string;
-  variantId: string;
-  sku: string;
-  dateReceived: string;
-  qty: number;
-  unitCost: number;
-  sourceRef: string;
-}): InventoryBatch {
-  const batches = getBatches();
-  const newBatch: InventoryBatch = {
-    id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    organizationId: ORG_ID,
-    productId: input.productId,
-    variantId: input.variantId,
-    sku: input.sku,
-    batchCode: `B-${input.sku}-${batches.length + 1}`,
-    dateReceived: input.dateReceived,
-    initialQty: Number(input.qty),
-    remainingQty: Number(input.qty),
-    unitCost: Number(input.unitCost),
-    sourceRef: input.sourceRef,
-    createdAt: new Date().toISOString(),
-  };
+export async function fetchBatchesForVariantFromSupabase(
+  productId: string,
+  variantId: string
+): Promise<InventoryBatch[]> {
+  if (!supabase) return getBatchesForVariant(productId, variantId);
+  const { data, error } = await supabase
+    .from('inventory_batches')
+    .select('id, product_id, variant_id, sku, batch_code, source, date_received, initial_qty, remaining_qty, unit_cost, received_row_id, created_at')
+    .eq('product_id', productId)
+    .eq('variant_id', variantId)
+    .eq('is_test', false)
+    .order('date_received', { ascending: true })
+    .order('created_at', { ascending: true });
 
-  localStorage.setItem(BATCHES_KEY, JSON.stringify([...batches, newBatch]));
-  syncVariantStockFromBatches(input.productId, input.variantId);
-  appendMovement({
-    date: input.dateReceived,
-    productId: input.productId,
-    variantId: input.variantId,
-    sku: input.sku,
-    reference: input.sourceRef,
-    qty: Number(input.qty),
-    type: 'Receive',
-  });
-  return newBatch;
+  if (error || !Array.isArray(data)) {
+    if (error) console.warn('[batchService] Supabase batches fetch failed:', error.message);
+    return getBatchesForVariant(productId, variantId);
+  }
+
+  return data.map((row) => ({
+    id: String(row.id),
+    organizationId: ORG_ID,
+    productId: String(row.product_id),
+    variantId: String(row.variant_id),
+    sku: String(row.sku || ''),
+    batchCode: String(row.batch_code || ''),
+    source: (row.source as InventoryBatch['source']) || 'Opening',
+    dateReceived: String(row.date_received || '').split('T')[0],
+    initialQty: Number(row.initial_qty || 0),
+    remainingQty: Number(row.remaining_qty || 0),
+    unitCost: Number(row.unit_cost || 0),
+    sourceRef: row.received_row_id ? String(row.received_row_id) : String(row.source || 'Opening'),
+    createdAt: String(row.created_at || ''),
+  }));
 }
 
 export function deductStockFIFO(
@@ -351,15 +350,24 @@ export function adjustStock(input: {
 
   const today = new Date().toISOString().split('T')[0];
   if (input.qtyDelta > 0) {
-    createBatchFromReceive({
+    const batches = getBatches();
+    const newBatch: InventoryBatch = {
+      id: `batch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      organizationId: ORG_ID,
       productId: input.productId,
       variantId: input.variantId,
       sku: input.sku,
+      batchCode: `ADJ-${input.sku}-${batches.length + 1}`,
+      source: 'Adjustment',
       dateReceived: today,
-      qty: input.qtyDelta,
+      initialQty: Number(input.qtyDelta),
+      remainingQty: Number(input.qtyDelta),
       unitCost: Number(input.unitCost || 0),
       sourceRef: `ADJ-${Date.now()}`,
-    });
+      createdAt: new Date().toISOString(),
+    };
+    localStorage.setItem(BATCHES_KEY, JSON.stringify([...batches, newBatch]));
+    syncVariantStockFromBatches(input.productId, input.variantId);
     logActivity({
       module: 'Inventory',
       action: `Adjusted +${input.qtyDelta} for ${input.sku} (${input.reason.trim()})`,
@@ -383,4 +391,93 @@ export function adjustStock(input: {
     result: 'Success',
   });
   return { ok: true };
+}
+
+export async function adjustStockRpc(input: {
+  productId: string;
+  variantId: string;
+  qtyDelta: number;
+  reason: string;
+  unitCost?: number;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!input.reason.trim()) return { ok: false, error: 'Reason is required for stock adjustment.' };
+  if (!input.qtyDelta) return { ok: false, error: 'Adjustment quantity cannot be zero.' };
+  if (!supabase) return { ok: false, error: 'Database connection is not configured.' };
+
+  const token = localStorage.getItem('strand_portal_token') || '';
+  if (!token) return { ok: false, error: 'Please sign out and sign in again to adjust stock.' };
+
+  const { error } = await supabase.rpc('adjust_stock', {
+    p_token: token,
+    p_product_id: input.productId,
+    p_variant_id: input.variantId,
+    p_qty_delta: input.qtyDelta,
+    p_reason: input.reason.trim(),
+    p_unit_cost: input.unitCost ?? null,
+    p_is_test: false,
+  });
+
+  if (error) {
+    console.error('[batchService] adjust_stock failed:', error);
+    return {
+      ok: false,
+      error: error.message.toLowerCase().includes('not enough stock')
+        ? 'Not enough stock available for this adjustment.'
+        : 'Could not adjust stock. Please check the values and try again.',
+    };
+  }
+  return { ok: true };
+}
+
+export async function processSaleFifoRpc(input: {
+  reference: string;
+  items: Array<{ productId: string; variantId: string; qty: number; orderItemId?: string }>;
+  reason?: string;
+}): Promise<{ ok: true; cogs: number } | { ok: false; error: string }> {
+  if (!supabase) return { ok: true, cogs: 0 };
+  const token = localStorage.getItem('strand_portal_token') || '';
+  if (!token) return { ok: true, cogs: 0 };
+
+  const { data, error } = await supabase.rpc('process_sale_fifo', {
+    p_token: token,
+    p_reference: input.reference,
+    p_items: input.items.map((i) => ({
+      product_id: i.productId,
+      variant_id: i.variantId,
+      qty: i.qty,
+      order_item_id: i.orderItemId || '',
+    })),
+    p_reason: input.reason || 'Sale',
+    p_is_test: false,
+  });
+
+  if (error) {
+    console.error('[batchService] process_sale_fifo failed:', error);
+    return {
+      ok: false,
+      error: error.message.toLowerCase().includes('not enough stock')
+        ? 'Not enough stock available for one or more items.'
+        : 'Could not process stock deduction. Please try again.',
+    };
+  }
+  return { ok: true, cogs: Number(data?.cogs || 0) };
+}
+
+export async function cancelOrderFifoRpc(
+  orderId: string
+): Promise<{ ok: true; restoredQty: number } | { ok: false; error: string }> {
+  if (!supabase) return { ok: true, restoredQty: 0 };
+  const token = localStorage.getItem('strand_portal_token') || '';
+  if (!token) return { ok: true, restoredQty: 0 };
+
+  const { data, error } = await supabase.rpc('cancel_order_fifo', {
+    p_token: token,
+    p_order_id: orderId,
+  });
+
+  if (error) {
+    console.error('[batchService] cancel_order_fifo failed:', error);
+    return { ok: false, error: 'Could not restore stock for this order.' };
+  }
+  return { ok: true, restoredQty: Number(data?.restored_qty || 0) };
 }

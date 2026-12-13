@@ -5,7 +5,11 @@ import { getAlertSummary } from '@/lib/alertsService';
 import { useAuth } from '@/context/AuthContext';
 import { getStoreSettings } from '@/lib/storeSettings';
 import { getProducts, ManagedProduct, syncProductsFromSupabase } from '@/lib/productService';
-import { getBatchesForVariant } from '@/lib/batchService';
+import {
+  fetchBatchesForVariantFromSupabase,
+  getBatchesForVariant,
+  InventoryBatch,
+} from '@/lib/batchService';
 import {
   loadPsgcData,
   getCitiesForProvince,
@@ -16,8 +20,11 @@ import {
 } from '@/lib/psgcService';
 import { SearchableSelect } from '@/components/admin/SearchableSelect';
 import {
-  addSupplier,
-  createStockOrder,
+  cancelStockOrderRpc,
+  createStockOrderRpc,
+  fetchStockOrdersFromSupabase,
+  fetchStockReceivedFromSupabase,
+  getDisplayStockOrderStatus,
   getStockOrders,
   getStockReceivedLogs,
   getStockStatus,
@@ -26,17 +33,14 @@ import {
   InboundCourier,
   isValidEmail,
   isValidPhPhone,
-  markStockOrderReceived,
   normalizePhPhone,
+  receiveStockOrderRpc,
   saveSupplierToSupabase,
   StockOrder,
-  StockOrderItem,
   StockReceivedLog,
   StockStatus,
   Supplier,
   syncSuppliersFromSupabase,
-  updateStockOrderStatus,
-  updateSupplier,
 } from '@/lib/inventoryService';
 
 type TabKey = 'list' | 'orders' | 'received' | 'suppliers';
@@ -71,19 +75,45 @@ export function InventoryManagement() {
   // Tab 2: New stock order form
   const [showOrderForm, setShowOrderForm] = useState(false);
   const [poSupplierId, setPoSupplierId] = useState(() => suppliers[0]?.id || '');
-  const [poCourier, setPoCourier] = useState(() => couriers[0]?.name || '');
+  const [poCourier, setPoCourier] = useState<InboundCourier>(() =>
+    suppliers[0]?.inboundCourier && INBOUND_COURIERS.includes(suppliers[0].inboundCourier)
+      ? suppliers[0].inboundCourier
+      : 'J&T Express'
+  );
   const [poDateOrdered, setPoDateOrdered] = useState(() => new Date().toISOString().split('T')[0]);
   const [poExpectedArrival, setPoExpectedArrival] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() + 3);
     return d.toISOString().split('T')[0];
   });
+  const [poInitialStatus, setPoInitialStatus] = useState<'Draft' | 'Ordered' | 'Received now'>('Ordered');
   const [poNotes, setPoNotes] = useState('');
-  const [poItems, setPoItems] = useState<Array<{ productId: string; variantId: string; qty: number }>>(() => {
+  const [poLines, setPoLines] = useState<
+    Array<{ productId: string; unitCost: string; qtyByVariant: Record<string, number> }>
+  >(() => {
     const firstP = products[0];
-    const firstV = firstP?.variants[0];
-    return firstP && firstV ? [{ productId: firstP.id, variantId: firstV.id, qty: 10 }] : [];
+    return firstP ? [{ productId: firstP.id, unitCost: '', qtyByVariant: {} }] : [];
   });
+  const [poFormError, setPoFormError] = useState('');
+  const [poSaving, setPoSaving] = useState(false);
+
+  // Stock order Details / Cancel / Receive modals
+  const [detailOrder, setDetailOrder] = useState<StockOrder | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [orderActionLoading, setOrderActionLoading] = useState(false);
+  const [orderActionError, setOrderActionError] = useState('');
+
+  // Lots popup modal
+  const [lotsTarget, setLotsTarget] = useState<{
+    productId: string;
+    variantId: string;
+    productName: string;
+    sku: string;
+    size: string;
+    stock: number;
+  } | null>(null);
+  const [lotsRows, setLotsRows] = useState<InventoryBatch[]>([]);
+  const [lotsLoading, setLotsLoading] = useState(false);
 
   // Add/Edit Supplier modal
   const [showSupplierModal, setShowSupplierModal] = useState(false);
@@ -106,8 +136,16 @@ export function InventoryManagement() {
   const [psgcFailed, setPsgcFailed] = useState(false);
 
   useEffect(() => {
-    void syncSuppliersFromSupabase().then(setSuppliers);
+    void syncSuppliersFromSupabase().then((list) => {
+      setSuppliers(list);
+      if (list.length > 0 && !poSupplierId) {
+        setPoSupplierId(list[0].id);
+        setPoCourier(INBOUND_COURIERS.includes(list[0].inboundCourier) ? list[0].inboundCourier : 'J&T Express');
+      }
+    });
     void syncProductsFromSupabase().then(setProducts);
+    void fetchStockOrdersFromSupabase().then(setStockOrders);
+    void fetchStockReceivedFromSupabase().then(setReceivedLogs);
     void loadPsgcData().then((data) => {
       if (data) {
         setPsgcData(data);
@@ -151,7 +189,7 @@ export function InventoryManagement() {
       setPoSupplierId(sup.id);
       setPoCourier(sup.inboundCourier);
     }
-    setPoItems([{ productId: prod.id, variantId: variant.id, qty: suggestedQty }]);
+    setPoLines([{ productId: prod.id, unitCost: '', qtyByVariant: { [variant.id]: suggestedQty } }]);
   }, [searchParams, isOwner, products, suppliers, lowStockThreshold]);
 
   // Flatten variants for Inventory List
@@ -229,49 +267,83 @@ export function InventoryManagement() {
     ).length;
   }, [stockOrders, todayStr]);
 
-  const handleAddPoItem = () => {
+  const handleAddPoLine = () => {
     const firstP = products[0];
-    const firstV = firstP?.variants[0];
-    if (!firstP || !firstV) return;
-    setPoItems([...poItems, { productId: firstP.id, variantId: firstV.id, qty: 10 }]);
+    if (!firstP) return;
+    setPoLines([...poLines, { productId: firstP.id, unitCost: '', qtyByVariant: {} }]);
   };
 
-  const handleCreateStockOrder = (e: React.FormEvent) => {
+  const handleCreateStockOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isOwner) return;
-    const sup = suppliers.find((s) => s.id === poSupplierId);
-    if (!sup || poItems.length === 0) return;
+    setPoFormError('');
 
-    const items: StockOrderItem[] = [];
-    for (const row of poItems) {
-      const p = products.find((pr) => pr.id === row.productId);
-      const v = p?.variants.find((vr) => vr.id === row.variantId);
-      if (p && v && row.qty > 0) {
-        items.push({
-          productId: p.id,
-          productName: p.name,
-          variantId: v.id,
-          variantLabel: v.label,
-          sku: v.sku,
-          qty: Number(row.qty),
-        });
+    const sup = suppliers.find((s) => s.id === poSupplierId);
+    if (!sup) {
+      setPoFormError('Please select a supplier.');
+      return;
+    }
+    if (!poDateOrdered || !poExpectedArrival || poExpectedArrival < poDateOrdered) {
+      setPoFormError('Expected arrival cannot be earlier than the date ordered.');
+      return;
+    }
+
+    const items: Array<{ productId: string; variantId: string; qty: number; unitCost: number }> = [];
+    for (const line of poLines) {
+      const p = products.find((pr) => pr.id === line.productId);
+      if (!p) continue;
+      const lineQtySum = p.variants.reduce((sum, v) => sum + Number(line.qtyByVariant[v.id] || 0), 0);
+      const costNum = Number(line.unitCost);
+      if (lineQtySum > 0 && (!line.unitCost || Number.isNaN(costNum) || costNum <= 0)) {
+        setPoFormError(`Unit cost is required and must be above 0 for ${p.name}.`);
+        return;
+      }
+      for (const v of p.variants) {
+        const q = Number(line.qtyByVariant[v.id] || 0);
+        if (q > 0) {
+          items.push({ productId: p.id, variantId: v.id, qty: q, unitCost: costNum });
+        }
       }
     }
-    if (items.length === 0) return;
 
-    const updated = createStockOrder({
+    if (items.length === 0) {
+      setPoFormError('Please enter a quantity above 0 and a unit cost for at least one product.');
+      return;
+    }
+
+    setPoSaving(true);
+    const res = await createStockOrderRpc({
       supplierId: sup.id,
-      supplierName: sup.name,
-      courier: poCourier || couriers[0]?.name || 'J&T Express',
+      courier: poCourier,
       dateOrdered: poDateOrdered,
       expectedArrival: poExpectedArrival,
+      status: poInitialStatus,
       notes: poNotes.trim(),
       items,
     });
-    setStockOrders(updated);
+    setPoSaving(false);
+
+    if ('error' in res) {
+      setPoFormError(res.error);
+      return;
+    }
+
+    const [orders, logs, prods] = await Promise.all([
+      fetchStockOrdersFromSupabase(),
+      fetchStockReceivedFromSupabase(),
+      syncProductsFromSupabase(),
+    ]);
+    setStockOrders(orders);
+    setReceivedLogs(logs);
+    setProducts(prods);
     setShowOrderForm(false);
     setPoNotes('');
-    showToast('Stock order created.');
+    setPoLines(products[0] ? [{ productId: products[0].id, unitCost: '', qtyByVariant: {} }] : []);
+    showToast(
+      poInitialStatus === 'Received now'
+        ? `Stock order ${res.orderId} created and received.`
+        : `Stock order ${res.orderId} created.`
+    );
   };
 
   const openAddSupplier = () => {
@@ -400,16 +472,69 @@ export function InventoryManagement() {
     showToast(editingSupplier ? 'Supplier updated.' : 'Supplier added.');
   };
 
-  const handleConfirmReceive = (e: React.FormEvent) => {
+  const handleConfirmReceive = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isOwner || !receiveTarget) return;
-    const res = markStockOrderReceived(receiveTarget.id, trackingNumber);
-    setStockOrders(res.orders);
-    setReceivedLogs(res.logs);
-    setProducts(getProducts());
+    setOrderActionError('');
+    setOrderActionLoading(true);
+    const res = await receiveStockOrderRpc(receiveTarget.id, trackingNumber);
+    setOrderActionLoading(false);
+    if ('error' in res) {
+      setOrderActionError(res.error);
+      return;
+    }
+    const [orders, logs, prods] = await Promise.all([
+      fetchStockOrdersFromSupabase(),
+      fetchStockReceivedFromSupabase(),
+      syncProductsFromSupabase(),
+    ]);
+    setStockOrders(orders);
+    setReceivedLogs(logs);
+    setProducts(prods);
+    if (detailOrder?.id === receiveTarget.id) {
+      setDetailOrder(orders.find((o) => o.id === receiveTarget.id) || null);
+    }
+    showToast(`Marked ${receiveTarget.id} as Received and created lots.`);
     setReceiveTarget(null);
     setTrackingNumber('');
-    showToast(`Marked ${receiveTarget.id} as Received and updated variant stock.`);
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    if (!isOwner) return;
+    setOrderActionError('');
+    if (!cancelReason.trim()) {
+      setOrderActionError('Please enter a cancellation reason.');
+      return;
+    }
+    setOrderActionLoading(true);
+    const res = await cancelStockOrderRpc(orderId, cancelReason);
+    setOrderActionLoading(false);
+    if ('error' in res) {
+      setOrderActionError(res.error);
+      return;
+    }
+    const orders = await fetchStockOrdersFromSupabase();
+    setStockOrders(orders);
+    if (detailOrder?.id === orderId) {
+      setDetailOrder(orders.find((o) => o.id === orderId) || null);
+    }
+    setCancelReason('');
+    showToast(`Stock order ${orderId} cancelled.`);
+  };
+
+  const openLotsPopup = async (row: {
+    productId: string;
+    variantId: string;
+    productName: string;
+    sku: string;
+    size: string;
+    stock: number;
+  }) => {
+    setLotsTarget(row);
+    setLotsLoading(true);
+    const rows = await fetchBatchesForVariantFromSupabase(row.productId, row.variantId);
+    setLotsRows(rows);
+    setLotsLoading(false);
   };
 
   const filteredLogs = useMemo(() => {
@@ -536,6 +661,7 @@ export function InventoryManagement() {
                     <th className="py-3 px-4">Supplier</th>
                     <th className="py-3 px-4">Inbound Courier</th>
                     <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Lots</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 text-xs">
@@ -573,6 +699,18 @@ export function InventoryManagement() {
                             >
                               {row.status}
                             </span>
+                          </td>
+                          <td data-label="Lots" className="py-3 px-4 text-right">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openLotsPopup(row);
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-[#EBE5DF] text-xs font-semibold text-[#B86544] hover:bg-[#FAF7F2]"
+                            >
+                              Lots
+                            </button>
                           </td>
                         </tr>
                         {isExpanded && (
@@ -652,128 +790,181 @@ export function InventoryManagement() {
             {isOwner && showOrderForm && (
               <form
                 onSubmit={handleCreateStockOrder}
-                className="bg-white rounded-2xl border border-[#EBE5DF] p-6 space-y-4"
+                className="bg-white rounded-2xl border border-[#EBE5DF] p-5 sm:p-6 space-y-4"
               >
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-bold text-[#221C1A]">New Stock Order</h2>
                   <button
                     type="button"
-                    onClick={() => setShowSupplierModal(true)}
+                    onClick={openAddSupplier}
                     className="text-xs font-semibold text-[#B86544] hover:underline"
                   >
                     + Add Supplier
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {poFormError && (
+                  <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                    {poFormError}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Supplier</label>
+                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Supplier *</label>
                     <select
+                      required
                       value={poSupplierId}
-                      onChange={(e) => setPoSupplierId(e.target.value)}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setPoSupplierId(nextId);
+                        const sup = suppliers.find((s) => s.id === nextId);
+                        if (sup && INBOUND_COURIERS.includes(sup.inboundCourier)) {
+                          setPoCourier(sup.inboundCourier);
+                        }
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
                     >
+                      <option value="">Select Supplier</option>
                       {suppliers.map((s) => (
                         <option key={s.id} value={s.id}>{s.name}</option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Usual Inbound Courier</label>
+                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Inbound Courier *</label>
                     <select
                       value={poCourier}
-                      onChange={(e) => setPoCourier(e.target.value)}
+                      onChange={(e) => setPoCourier(e.target.value as InboundCourier)}
                       className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
                     >
-                      {couriers.map((c) => (
-                        <option key={c.id} value={c.name}>{c.name}</option>
+                      {INBOUND_COURIERS.map((c) => (
+                        <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Date Ordered</label>
+                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Date Ordered *</label>
                     <input
                       type="date"
+                      required
                       value={poDateOrdered}
                       onChange={(e) => setPoDateOrdered(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Expected Arrival</label>
+                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Expected Arrival *</label>
                     <input
                       type="date"
+                      required
+                      min={poDateOrdered}
                       value={poExpectedArrival}
                       onChange={(e) => setPoExpectedArrival(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-stone-400 mb-1">Status on Create</label>
+                    <select
+                      value={poInitialStatus}
+                      onChange={(e) => setPoInitialStatus(e.target.value as 'Draft' | 'Ordered' | 'Received now')}
+                      className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
+                    >
+                      <option value="Draft">Draft</option>
+                      <option value="Ordered">Ordered</option>
+                      <option value="Received now">Received now</option>
+                    </select>
+                  </div>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-bold uppercase text-stone-400">Products &amp; Variants</label>
+                    <label className="text-[10px] font-bold uppercase text-stone-400">Products, Unit Cost &amp; Quantities by Size</label>
                     <button
                       type="button"
-                      onClick={handleAddPoItem}
+                      onClick={handleAddPoLine}
                       className="text-xs font-semibold text-[#B86544] hover:underline"
                     >
                       + Add another product
                     </button>
                   </div>
-                  {poItems.map((item, idx) => {
-                    const selectedProd = products.find((p) => p.id === item.productId) || products[0];
+                  {poLines.map((line, idx) => {
+                    const selectedProd = products.find((p) => p.id === line.productId) || products[0];
                     return (
-                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                        <select
-                          value={item.productId}
-                          onChange={(e) => {
-                            const p = products.find((pr) => pr.id === e.target.value);
-                            const next = [...poItems];
-                            next[idx] = {
-                              productId: e.target.value,
-                              variantId: p?.variants[0]?.id || '',
-                              qty: item.qty,
-                            };
-                            setPoItems(next);
-                          }}
-                          className="sm:col-span-5 px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
-                        >
-                          {products.map((p) => (
-                            <option key={p.id} value={p.id}>{p.name}</option>
-                          ))}
-                        </select>
-                        <select
-                          value={item.variantId}
-                          onChange={(e) => {
-                            const next = [...poItems];
-                            next[idx].variantId = e.target.value;
-                            setPoItems(next);
-                          }}
-                          className="sm:col-span-4 px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
-                        >
+                      <div key={idx} className="p-3.5 rounded-xl border border-[#EBE5DF] bg-[#FAF7F2]/50 space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                          <div className="sm:col-span-7">
+                            <label className="block text-[10px] font-semibold text-stone-500 mb-1">Product *</label>
+                            <select
+                              value={line.productId}
+                              onChange={(e) => {
+                                const next = [...poLines];
+                                next[idx] = { productId: e.target.value, unitCost: line.unitCost, qtyByVariant: {} };
+                                setPoLines(next);
+                              }}
+                              className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
+                            >
+                              {products.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-4">
+                            <label className="block text-[10px] font-semibold text-stone-500 mb-1">Unit Cost (₱) *</label>
+                            <input
+                              type="number"
+                              min={0.01}
+                              step="0.01"
+                              required
+                              placeholder="e.g. 1000"
+                              value={line.unitCost}
+                              onChange={(e) => {
+                                const next = [...poLines];
+                                next[idx].unitCost = e.target.value;
+                                setPoLines(next);
+                              }}
+                              className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-1 text-right">
+                            {poLines.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => setPoLines(poLines.filter((_, i) => i !== idx))}
+                                className="text-xs text-red-500 hover:underline py-2"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
                           {(selectedProd?.variants || []).map((v) => (
-                            <option key={v.id} value={v.id}>{v.label} ({v.sku})</option>
+                            <div
+                              key={v.id}
+                              className="flex items-center gap-2 bg-white px-2.5 py-1.5 rounded-lg border border-[#EBE5DF]"
+                            >
+                              <span className="text-[11px] font-medium text-stone-600">{v.label}</span>
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="0"
+                                value={line.qtyByVariant[v.id] || ''}
+                                onChange={(e) => {
+                                  const next = [...poLines];
+                                  next[idx].qtyByVariant = {
+                                    ...next[idx].qtyByVariant,
+                                    [v.id]: Math.max(0, Number(e.target.value)),
+                                  };
+                                  setPoLines(next);
+                                }}
+                                className="w-16 px-2 py-1 rounded border border-[#EBE5DF] text-xs text-center"
+                              />
+                            </div>
                           ))}
-                        </select>
-                        <input
-                          type="number"
-                          min={1}
-                          value={item.qty}
-                          onChange={(e) => {
-                            const next = [...poItems];
-                            next[idx].qty = Math.max(1, Number(e.target.value));
-                            setPoItems(next);
-                          }}
-                          className="sm:col-span-2 px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setPoItems(poItems.filter((_, i) => i !== idx))}
-                          className="sm:col-span-1 text-xs text-red-500 hover:underline"
-                        >
-                          Remove
-                        </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -793,84 +984,79 @@ export function InventoryManagement() {
                 <div className="flex justify-end">
                   <button
                     type="submit"
-                    className="px-5 py-2.5 rounded-xl bg-[#B86544] hover:bg-[#a05537] text-white text-xs font-semibold"
+                    disabled={poSaving}
+                    className="px-5 py-2.5 rounded-xl bg-[#B86544] hover:bg-[#a05537] text-white text-xs font-semibold disabled:opacity-60"
                   >
-                    Create Stock Order
+                    {poSaving ? 'Saving...' : 'Save Stock Order'}
                   </button>
                 </div>
               </form>
             )}
 
-            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-hidden">
+              <table className="responsive-table text-left">
                 <thead>
                   <tr className="border-b border-[#EBE5DF] text-[11px] font-bold uppercase tracking-wider text-stone-400">
                     <th className="py-3 px-4">PO ID</th>
                     <th className="py-3 px-4">Supplier</th>
-                    <th className="py-3 px-4">Total Items</th>
+                    <th className="py-3 px-4">Items</th>
                     <th className="py-3 px-4">Total Qty</th>
                     <th className="py-3 px-4">Date Ordered</th>
                     <th className="py-3 px-4">Expected Arrival</th>
-                    <th className="py-3 px-4">Inbound Courier</th>
+                    <th className="py-3 px-4">Courier</th>
                     <th className="py-3 px-4">Status</th>
-                    {isOwner && <th className="py-3 px-4 text-right">Action</th>}
+                    <th className="py-3 px-4 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-100 text-xs">
                   {stockOrders.map((po) => {
                     const totalQty = po.items.reduce((s, i) => s + i.qty, 0);
+                    const displayStatus = getDisplayStockOrderStatus(po);
                     return (
                       <tr key={po.id} className="hover:bg-[#FAF7F2]/60">
-                        <td className="py-3 px-4 font-mono font-bold text-[#221C1A]">{po.id}</td>
-                        <td className="py-3 px-4">{po.supplierName}</td>
-                        <td className="py-3 px-4">{po.items.length}</td>
-                        <td className="py-3 px-4 font-semibold">{totalQty}</td>
-                        <td className="py-3 px-4">{po.dateOrdered}</td>
-                        <td className="py-3 px-4">{po.expectedArrival}</td>
-                        <td className="py-3 px-4">{po.courier}</td>
-                        <td className="py-3 px-4">
+                        <td data-label="PO ID" className="py-3 px-4 font-mono font-bold text-[#221C1A]">{po.id}</td>
+                        <td data-label="Supplier" className="py-3 px-4">{po.supplierName}</td>
+                        <td data-label="Items" className="py-3 px-4">{po.items.length}</td>
+                        <td data-label="Total Qty" className="py-3 px-4 font-semibold">{totalQty}</td>
+                        <td data-label="Date Ordered" className="py-3 px-4">{po.dateOrdered}</td>
+                        <td data-label="Expected Arrival" className="py-3 px-4">{po.expectedArrival}</td>
+                        <td data-label="Courier" className="py-3 px-4">{po.courier}</td>
+                        <td data-label="Status" className="py-3 px-4">
                           <span
                             className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                              po.status === 'Received'
+                              displayStatus === 'Received'
                                 ? 'bg-emerald-100 text-emerald-700'
-                                : po.status === 'Delayed'
+                                : displayStatus === 'Delayed'
                                 ? 'bg-red-100 text-red-700'
-                                : po.status === 'Cancelled'
+                                : displayStatus === 'Cancelled'
                                 ? 'bg-stone-100 text-stone-600'
+                                : displayStatus === 'Draft'
+                                ? 'bg-amber-100 text-amber-800'
                                 : 'bg-blue-100 text-blue-700'
                             }`}
                           >
-                            {po.status}
+                            {displayStatus}
                           </span>
                         </td>
-                        {isOwner && (
-                          <td className="py-3 px-4 text-right space-x-2">
-                            {po.status !== 'Received' && po.status !== 'Cancelled' && (
-                              <>
-                                <button
-                                  onClick={() => setReceiveTarget(po)}
-                                  className="px-3 py-1 rounded-lg bg-[#B86544] text-white text-[11px] font-semibold hover:bg-[#a05537]"
-                                >
-                                  Mark received
-                                </button>
-                                <button
-                                  onClick={() =>
-                                    setStockOrders(updateStockOrderStatus(po.id, 'Cancelled'))
-                                  }
-                                  className="px-2.5 py-1 rounded-lg border border-stone-200 text-stone-600 text-[11px] hover:bg-stone-50"
-                                >
-                                  Cancel
-                                </button>
-                              </>
-                            )}
-                          </td>
-                        )}
+                        <td data-label="Action" className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOrderActionError('');
+                              setCancelReason('');
+                              setDetailOrder(po);
+                            }}
+                            className="px-3 py-1 rounded-lg border border-[#EBE5DF] text-xs font-semibold text-[#B86544] hover:bg-[#FAF7F2]"
+                          >
+                            Details
+                          </button>
+                        </td>
                       </tr>
                     );
                   })}
                   {stockOrders.length === 0 && (
                     <tr>
-                      <td colSpan={isOwner ? 9 : 8} className="py-8 text-center text-stone-400">
+                      <td colSpan={9} className="py-8 text-center text-stone-400">
                         No stock orders yet.
                       </td>
                     </tr>
@@ -924,8 +1110,8 @@ export function InventoryManagement() {
               />
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-hidden">
+              <table className="responsive-table text-left">
                 <thead>
                   <tr className="border-b border-[#EBE5DF] text-[11px] font-bold uppercase tracking-wider text-stone-400">
                     <th className="py-3 px-4">Date Received</th>
@@ -941,14 +1127,14 @@ export function InventoryManagement() {
                 <tbody className="divide-y divide-stone-100 text-xs">
                   {filteredLogs.map((log) => (
                     <tr key={log.id} className="hover:bg-[#FAF7F2]/60">
-                      <td className="py-3 px-4">{log.dateReceived}</td>
-                      <td className="py-3 px-4 font-semibold text-[#221C1A]">{log.productName}</td>
-                      <td className="py-3 px-4">{log.size}</td>
-                      <td className="py-3 px-4">{log.supplierName}</td>
-                      <td className="py-3 px-4">{log.courier}</td>
-                      <td className="py-3 px-4 font-mono">{log.trackingNumber}</td>
-                      <td className="py-3 px-4 font-bold text-emerald-700">+{log.qtyReceived}</td>
-                      <td className="py-3 px-4 font-mono">{log.referencePoId}</td>
+                      <td data-label="Date Received" className="py-3 px-4">{log.dateReceived}</td>
+                      <td data-label="Product" className="py-3 px-4 font-semibold text-[#221C1A]">{log.productName}</td>
+                      <td data-label="Size" className="py-3 px-4">{log.size}</td>
+                      <td data-label="Supplier" className="py-3 px-4">{log.supplierName}</td>
+                      <td data-label="Courier" className="py-3 px-4">{log.courier}</td>
+                      <td data-label="Tracking #" className="py-3 px-4 font-mono">{log.trackingNumber}</td>
+                      <td data-label="Qty Received" className="py-3 px-4 font-bold text-emerald-700">+{log.qtyReceived}</td>
+                      <td data-label="Reference" className="py-3 px-4 font-mono">{log.referencePoId}</td>
                     </tr>
                   ))}
                   {filteredLogs.length === 0 && (
@@ -1269,6 +1455,224 @@ export function InventoryManagement() {
         </div>
       )}
 
+      {/* Stock Order Details Modal */}
+      {detailOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-2xl border border-[#EBE5DF] p-5 sm:p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#221C1A] font-mono">{detailOrder.id}</h3>
+                <p className="text-xs text-stone-500">
+                  {detailOrder.supplierName} · {detailOrder.courier} · Ordered {detailOrder.dateOrdered} (Expected {detailOrder.expectedArrival})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailOrder(null)}
+                className="px-3 py-1 rounded-lg border border-[#EBE5DF] text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+
+            {orderActionError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                {orderActionError}
+              </div>
+            )}
+
+            <div className="bg-[#FAF7F2] rounded-xl border border-[#EBE5DF] p-3">
+              <table className="responsive-table text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[#EBE5DF] text-[10px] font-bold uppercase text-stone-400">
+                    <th className="py-2 px-2">Product</th>
+                    <th className="py-2 px-2">Variant</th>
+                    <th className="py-2 px-2">Qty</th>
+                    <th className="py-2 px-2">Unit Cost</th>
+                    <th className="py-2 px-2 text-right">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EBE5DF]">
+                  {detailOrder.items.map((it, idx) => (
+                    <tr key={it.id || idx}>
+                      <td data-label="Product" className="py-2 px-2 font-semibold text-[#221C1A]">{it.productName}</td>
+                      <td data-label="Variant" className="py-2 px-2 text-stone-600">{it.variantLabel}</td>
+                      <td data-label="Qty" className="py-2 px-2">{it.qty}</td>
+                      <td data-label="Unit Cost" className="py-2 px-2">₱{Number(it.unitCost || 0).toFixed(2)}</td>
+                      <td data-label="Line Total" className="py-2 px-2 text-right font-semibold">
+                        ₱{(Number(it.qty || 0) * Number(it.unitCost || 0)).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="flex justify-end pt-2 border-t border-[#EBE5DF] mt-2 text-xs font-bold text-[#221C1A]">
+                Order Total: ₱
+                {detailOrder.items
+                  .reduce((s, it) => s + Number(it.qty || 0) * Number(it.unitCost || 0), 0)
+                  .toFixed(2)}
+              </div>
+            </div>
+
+            {isOwner && detailOrder.status === 'Ordered' && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={orderActionLoading}
+                  onClick={() => setReceiveTarget(detailOrder)}
+                  className="px-4 py-2 rounded-xl bg-[#B86544] hover:bg-[#a05537] text-white text-xs font-semibold disabled:opacity-60"
+                >
+                  Receive all
+                </button>
+              </div>
+            )}
+
+            {isOwner && (detailOrder.status === 'Draft' || detailOrder.status === 'Ordered') && (
+              <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                <input
+                  type="text"
+                  placeholder="Cancellation reason (required)..."
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  className="flex-1 px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                />
+                <button
+                  type="button"
+                  disabled={orderActionLoading}
+                  onClick={() => void handleCancelOrder(detailOrder.id)}
+                  className="px-4 py-2 rounded-xl border border-red-200 text-red-700 hover:bg-red-50 text-xs font-semibold disabled:opacity-60"
+                >
+                  Cancel order
+                </button>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-stone-400">Status History</p>
+              {(detailOrder.history || []).length === 0 ? (
+                <p className="text-xs text-stone-400">No history entries recorded.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {(detailOrder.history || []).map((h) => (
+                    <div
+                      key={h.id}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF7F2] px-3 py-2 rounded-lg border border-[#EBE5DF] text-[11px]"
+                    >
+                      <div>
+                        <span className="font-bold uppercase text-[#221C1A]">{h.action}</span>
+                        <span className="text-stone-500 ml-2">by {h.actorEmail} ({h.actorRole})</span>
+                        {h.note && <span className="text-stone-600 ml-2">— {h.note}</span>}
+                      </div>
+                      <span className="text-stone-400">{h.createdAt.split('T')[0]}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lots Popup Modal */}
+      {lotsTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-2xl border border-[#EBE5DF] p-5 sm:p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-[#221C1A]">{lotsTarget.productName}</h3>
+                <p className="text-xs text-stone-500">
+                  SKU: <span className="font-mono">{lotsTarget.sku}</span> · Size/Color: {lotsTarget.size}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLotsTarget(null)}
+                className="px-3 py-1 rounded-lg border border-[#EBE5DF] text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+
+            <p className="text-xs text-stone-600 bg-[#FAF7F2] px-3 py-2 rounded-xl border border-[#EBE5DF]">
+              Sales take from the oldest lot first, and cancelled orders return units to the original lot. Received lot unit costs are locked.
+            </p>
+
+            {(() => {
+              const openLots = lotsRows.filter((b) => b.remainingQty > 0).length;
+              const unitsInLots = lotsRows.reduce((s, b) => s + Number(b.remainingQty || 0), 0);
+              const totalVal = lotsRows.reduce(
+                (s, b) => s + Number(b.remainingQty || 0) * Number(b.unitCost || 0),
+                0
+              );
+              const firstOpenIdx = lotsRows.findIndex((b) => b.remainingQty > 0);
+              return (
+                <>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="bg-[#FAF7F2] rounded-xl border border-[#EBE5DF] p-3">
+                      <p className="text-[10px] font-bold uppercase text-stone-400">Open Lots</p>
+                      <p className="text-base font-bold text-[#221C1A]">{openLots}</p>
+                    </div>
+                    <div className="bg-[#FAF7F2] rounded-xl border border-[#EBE5DF] p-3">
+                      <p className="text-[10px] font-bold uppercase text-stone-400">Units in Lots</p>
+                      <p className="text-base font-bold text-[#221C1A]">{unitsInLots}</p>
+                    </div>
+                    <div className="bg-[#FAF7F2] rounded-xl border border-[#EBE5DF] p-3">
+                      <p className="text-[10px] font-bold uppercase text-stone-400">Value</p>
+                      <p className="text-base font-bold text-[#221C1A]">₱{totalVal.toFixed(2)}</p>
+                    </div>
+                  </div>
+
+                  {lotsLoading ? (
+                    <p className="text-xs text-stone-400 py-4 text-center">Loading lots...</p>
+                  ) : (
+                    <table className="responsive-table text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-[#EBE5DF] text-[10px] font-bold uppercase text-stone-400">
+                          <th className="py-2 px-2">Lot / Reference</th>
+                          <th className="py-2 px-2">Received</th>
+                          <th className="py-2 px-2">Source</th>
+                          <th className="py-2 px-2">Remaining / Received</th>
+                          <th className="py-2 px-2 text-right">Unit Cost</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100">
+                        {lotsRows.map((b, idx) => (
+                          <tr key={b.id}>
+                            <td data-label="Lot / Ref" className="py-2 px-2 font-mono font-semibold text-[#221C1A]">
+                              {b.batchCode}
+                              {idx === firstOpenIdx && (
+                                <span className="ml-2 px-2 py-0.5 rounded-full bg-[#B86544]/10 text-[#B86544] font-sans font-bold text-[10px]">
+                                  Next out
+                                </span>
+                              )}
+                            </td>
+                            <td data-label="Received" className="py-2 px-2 text-stone-600">{b.dateReceived}</td>
+                            <td data-label="Source" className="py-2 px-2 text-stone-600">{b.source || 'Opening'}</td>
+                            <td data-label="Remaining" className="py-2 px-2 font-bold text-[#221C1A]">
+                              {b.remainingQty} / {b.initialQty}
+                            </td>
+                            <td data-label="Unit Cost" className="py-2 px-2 text-right text-stone-600">
+                              ₱{Number(b.unitCost || 0).toFixed(2)}
+                            </td>
+                          </tr>
+                        ))}
+                        {lotsRows.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="py-6 text-center text-stone-400">
+                              No lots found for this variant.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
       {/* Mark Received Modal */}
       {isOwner && receiveTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
@@ -1280,7 +1684,7 @@ export function InventoryManagement() {
               Mark {receiveTarget.id} as Received
             </h3>
             <p className="text-xs text-stone-600">
-              This will add the ordered quantities to each variant&apos;s stock and create a Stock Received log entry.
+              This will create one lot per item and update variant stock in a single database transaction.
             </p>
             <input
               type="text"
@@ -1299,9 +1703,10 @@ export function InventoryManagement() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#B86544] text-white text-xs font-semibold"
+                disabled={orderActionLoading}
+                className="px-4 py-2 rounded-xl bg-[#B86544] text-white text-xs font-semibold disabled:opacity-60"
               >
-                Confirm Received
+                {orderActionLoading ? 'Receiving...' : 'Confirm Received'}
               </button>
             </div>
           </form>

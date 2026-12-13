@@ -6,6 +6,8 @@ import {
   ensureBatchesForProduct,
   getBatchDeductions,
   getBatches,
+  processSaleFifoRpc,
+  cancelOrderFifoRpc,
   restoreBatchesForOrder,
 } from './batchService';
 import { addStockLog, getStockLogs } from './stockLogService';
@@ -449,6 +451,17 @@ export function acceptOnlineOrder(
     });
   }
 
+  // Sync FIFO deduction to Supabase DB
+  void processSaleFifoRpc({
+    reference: target.id,
+    items: deductions.map((d) => ({
+      productId: d.productId,
+      variantId: d.variantId,
+      qty: d.qty,
+    })),
+    reason: 'Online order accepted',
+  });
+
   const now = new Date().toISOString();
   const acceptedOrder: ManagedOrder = {
     ...target,
@@ -741,6 +754,7 @@ export function cancelOnlineOrder(
   // Only restore stock if the order had already been accepted (stock deducted)
   if (target.orderStatus !== 'pending' && target.orderStatus !== 'rejected') {
     restoreBatchesForOrder(orderId);
+    void cancelOrderFifoRpc(orderId);
     for (const item of target.items) {
       addStockLog({
         productId: item.productId,

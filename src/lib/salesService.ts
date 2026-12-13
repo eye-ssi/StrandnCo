@@ -1,6 +1,6 @@
 import { getProducts } from './productService';
 import { logActivity } from './activityService';
-import { deductStockFIFO, ensureBatchesForProduct } from './batchService';
+import { deductStockFIFO, ensureBatchesForProduct, processSaleFifoRpc } from './batchService';
 
 export interface WalkInSaleItem {
   productId: string;
@@ -108,6 +108,17 @@ export function createWalkInSale(input: {
       return res;
     }
   }
+
+  // Sync walk-in FIFO deduction to Supabase DB
+  void processSaleFifoRpc({
+    reference: saleId,
+    items: input.items.map((i) => ({
+      productId: i.productId,
+      variantId: i.variantId,
+      qty: i.qty,
+    })),
+    reason: 'Walk-in sale',
+  });
 
   const total = subtotal - discount;
   const isCash = input.paymentMethod.trim().toLowerCase() === 'cash';
