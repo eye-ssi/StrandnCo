@@ -153,12 +153,13 @@ export function getSuppliers(): Supplier[] {
   try {
     const raw = localStorage.getItem(SUPPLIERS_KEY);
     if (!raw) {
+      if (supabase) return [];
       localStorage.setItem(SUPPLIERS_KEY, JSON.stringify(DEFAULT_SUPPLIERS));
       return DEFAULT_SUPPLIERS;
     }
     return JSON.parse(raw) as Supplier[];
   } catch {
-    return DEFAULT_SUPPLIERS;
+    return supabase ? [] : DEFAULT_SUPPLIERS;
   }
 }
 
@@ -490,6 +491,16 @@ export async function createStockOrderRpc(input: {
 
   if (error || !data?.id) {
     console.error('[inventoryService] create_stock_order failed:', error);
+    const msg = error?.message || '';
+    if (msg.toLowerCase().includes('valid supplier')) {
+      return { ok: false, error: 'Please add and select a real supplier in the Suppliers tab first.' };
+    }
+    if (msg.toLowerCase().includes('only the store owner')) {
+      return { ok: false, error: 'Only the store owner can create stock orders.' };
+    }
+    if (msg.toLowerCase().includes('portal login required')) {
+      return { ok: false, error: 'Your session expired. Please sign out and sign in again.' };
+    }
     return { ok: false, error: 'Could not create stock order. Please check all fields and try again.' };
   }
 
