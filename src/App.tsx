@@ -6,6 +6,8 @@ import { CustomerAuthProvider } from '@/context/CustomerAuthContext';
 import { ProtectedRoute } from '@/components/admin/ProtectedRoute';
 import { CustomerProtectedRoute } from '@/components/CustomerProtectedRoute';
 import { ScrollToTop } from '@/components/ScrollToTop';
+import { TermsBubble } from '@/components/TermsBubble';
+import { CookieBanner } from '@/components/CookieBanner';
 import { syncProductsFromSupabase } from '@/lib/productService';
 
 // Customer-facing pages
@@ -123,6 +125,7 @@ function AdminRoutes() {
 
 function PageContent() {
   const { pathname } = useLocation();
+  const isAdminRoute = pathname.startsWith('/admin');
   return (
     <Suspense key={pathname} fallback={
       <div role="status" className="min-h-screen bg-[#FAF7F2] px-4 py-10">
@@ -184,6 +187,12 @@ function PageContent() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        {!isAdminRoute && (
+          <>
+            <TermsBubble />
+            <CookieBanner />
+          </>
+        )}
       </div>
     </Suspense>
   );
