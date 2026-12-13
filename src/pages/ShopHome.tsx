@@ -471,7 +471,7 @@ export function ShopHome() {
       {/* ─── Footer (matching screenshot 4) ─── */}
       <footer className="mt-auto bg-[#1F1816] text-[#E8DFD8] border-t border-stone-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-12">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-12">
             
             {/* Col 1: Brand & Tagline */}
             <div className="space-y-4">
@@ -502,21 +502,7 @@ export function ShopHome() {
               </ul>
             </div>
 
-            {/* Col 3: INFO links */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-widest text-stone-400 mb-4">
-                INFO
-              </h4>
-              <ul className="space-y-2.5 text-xs text-stone-300">
-                <li><a href="#" className="hover:text-white transition-colors">About</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Ingredients</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Shipping</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Returns</a></li>
-                <li><a href="#" className="hover:text-white transition-colors">Contact</a></li>
-              </ul>
-            </div>
-
-            {/* Col 4: STAY IN TOUCH newsletter */}
+            {/* Col 3: STAY IN TOUCH newsletter */}
             <div>
               <h4 className="text-xs font-bold uppercase tracking-widest text-stone-400 mb-4">
                 STAY IN TOUCH
