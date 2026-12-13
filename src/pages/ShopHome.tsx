@@ -539,11 +539,6 @@ export function ShopHome() {
           {/* Bottom Copyright Bar */}
           <div className="mt-14 pt-8 border-t border-stone-800/80 flex flex-col sm:flex-row items-center justify-between text-xs text-stone-500">
             <p>© 2026 Strand &amp; Co., a JACOH Corp company. All rights reserved.</p>
-            <div className="flex gap-4 mt-2 sm:mt-0">
-              <a href="#" className="hover:text-stone-300">Privacy</a>
-              <span>·</span>
-              <a href="#" className="hover:text-stone-300">Terms</a>
-            </div>
           </div>
         </div>
       </footer>
