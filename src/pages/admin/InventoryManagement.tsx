@@ -4,8 +4,17 @@ import AdminLayout from '@/components/admin/AdminLayout';
 import { getAlertSummary } from '@/lib/alertsService';
 import { useAuth } from '@/context/AuthContext';
 import { getStoreSettings } from '@/lib/storeSettings';
-import { getProducts, ManagedProduct } from '@/lib/productService';
+import { getProducts, ManagedProduct, syncProductsFromSupabase } from '@/lib/productService';
 import { getBatchesForVariant } from '@/lib/batchService';
+import {
+  loadPsgcData,
+  getCitiesForProvince,
+  getBarangaysForCity,
+  findProvinceByName,
+  findCityByName,
+  PsgcData,
+} from '@/lib/psgcService';
+import { SearchableSelect } from '@/components/admin/SearchableSelect';
 import {
   addSupplier,
   createStockOrder,
@@ -15,12 +24,17 @@ import {
   getSuppliers,
   INBOUND_COURIERS,
   InboundCourier,
+  isValidEmail,
+  isValidPhPhone,
   markStockOrderReceived,
+  normalizePhPhone,
+  saveSupplierToSupabase,
   StockOrder,
   StockOrderItem,
   StockReceivedLog,
   StockStatus,
   Supplier,
+  syncSuppliersFromSupabase,
   updateStockOrderStatus,
   updateSupplier,
 } from '@/lib/inventoryService';
@@ -79,8 +93,30 @@ export function InventoryManagement() {
   const [newSupPhone, setNewSupPhone] = useState('');
   const [newSupEmail, setNewSupEmail] = useState('');
   const [newSupAddress, setNewSupAddress] = useState('');
+  const [newSupProvince, setNewSupProvince] = useState('');
+  const [newSupCity, setNewSupCity] = useState('');
+  const [newSupBarangay, setNewSupBarangay] = useState('');
+  const [newSupStreet, setNewSupStreet] = useState('');
+  const [newSupZip, setNewSupZip] = useState('');
   const [newSupCourier, setNewSupCourier] = useState<InboundCourier>('J&T Express');
   const [newSupBrands, setNewSupBrands] = useState('');
+  const [supFormError, setSupFormError] = useState('');
+  const [supSaving, setSupSaving] = useState(false);
+  const [psgcData, setPsgcData] = useState<PsgcData | null>(null);
+  const [psgcFailed, setPsgcFailed] = useState(false);
+
+  useEffect(() => {
+    void syncSuppliersFromSupabase().then(setSuppliers);
+    void syncProductsFromSupabase().then(setProducts);
+    void loadPsgcData().then((data) => {
+      if (data) {
+        setPsgcData(data);
+        setPsgcFailed(false);
+      } else {
+        setPsgcFailed(true);
+      }
+    });
+  }, []);
 
   // Mark Received modal
   const [receiveTarget, setReceiveTarget] = useState<StockOrder | null>(null);
@@ -245,8 +281,14 @@ export function InventoryManagement() {
     setNewSupPhone('');
     setNewSupEmail('');
     setNewSupAddress('');
+    setNewSupProvince('');
+    setNewSupCity('');
+    setNewSupBarangay('');
+    setNewSupStreet('');
+    setNewSupZip('');
     setNewSupCourier('J&T Express');
     setNewSupBrands('');
+    setSupFormError('');
     setShowSupplierModal(true);
   };
 
@@ -257,29 +299,102 @@ export function InventoryManagement() {
     setNewSupPhone(s.phone || '');
     setNewSupEmail(s.email || '');
     setNewSupAddress(s.address || '');
-    setNewSupCourier(s.inboundCourier || 'J&T Express');
+
+    let matchedProv = s.province || '';
+    let matchedCity = s.city || '';
+    if (!matchedProv && s.address && psgcData) {
+      const parts = s.address.split(',').map((p) => p.trim());
+      for (const part of parts) {
+        const pMatch = findProvinceByName(psgcData, part);
+        if (pMatch) {
+          matchedProv = pMatch.name;
+          break;
+        }
+      }
+      if (matchedProv) {
+        for (const part of parts) {
+          const cMatch = findCityByName(psgcData, matchedProv, part);
+          if (cMatch) {
+            matchedCity = cMatch.name;
+            break;
+          }
+        }
+      }
+    }
+
+    setNewSupProvince(matchedProv);
+    setNewSupCity(matchedCity);
+    setNewSupBarangay(s.barangay || '');
+    setNewSupStreet(s.street || '');
+    setNewSupZip(s.zip || '');
+    setNewSupCourier(INBOUND_COURIERS.includes(s.inboundCourier) ? s.inboundCourier : 'J&T Express');
     setNewSupBrands(s.linkedBrands || '');
+    setSupFormError('');
     setShowSupplierModal(true);
   };
 
-  const handleAddSupplierSubmit = (e: React.FormEvent) => {
+  const handleAddSupplierSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isOwner || !newSupName.trim()) return;
-    const payload = {
+    if (!isOwner) return;
+    setSupFormError('');
+
+    const cleanPhone = normalizePhPhone(newSupPhone);
+    if (!newSupName.trim()) {
+      setSupFormError('Supplier name is required.');
+      return;
+    }
+    if (!newSupContact.trim()) {
+      setSupFormError('Contact person is required.');
+      return;
+    }
+    if (!isValidPhPhone(cleanPhone)) {
+      setSupFormError('Phone number must be 11 digits starting with 09 (or +639).');
+      return;
+    }
+    if (!isValidEmail(newSupEmail)) {
+      setSupFormError('Please enter a valid email address.');
+      return;
+    }
+    if (!newSupProvince.trim() || !newSupCity.trim() || !newSupBarangay.trim() || !newSupStreet.trim()) {
+      setSupFormError('Province, City/Municipality, Barangay, and Street/Building are required.');
+      return;
+    }
+    if (!INBOUND_COURIERS.includes(newSupCourier)) {
+      setSupFormError('Please select an allowed courier.');
+      return;
+    }
+
+    const formattedAddress = `${newSupStreet.trim()}, Brgy. ${newSupBarangay.trim()}, ${newSupCity.trim()}, ${newSupProvince.trim()}${
+      newSupZip.trim() ? ` ${newSupZip.trim()}` : ''
+    }`;
+
+    const payload: Omit<Supplier, 'id'> = {
       name: newSupName.trim(),
       contactPerson: newSupContact.trim(),
-      phone: newSupPhone.trim(),
+      phone: cleanPhone,
       email: newSupEmail.trim(),
-      address: newSupAddress.trim(),
+      address: formattedAddress,
+      province: newSupProvince.trim(),
+      city: newSupCity.trim(),
+      barangay: newSupBarangay.trim(),
+      street: newSupStreet.trim(),
+      zip: newSupZip.trim(),
       inboundCourier: newSupCourier,
       linkedBrands: newSupBrands.trim(),
     };
-    const updated = editingSupplier
-      ? updateSupplier(editingSupplier.id, payload)
-      : addSupplier(payload);
-    setSuppliers(updated);
-    if (!editingSupplier) {
-      setPoSupplierId(updated[updated.length - 1].id);
+
+    setSupSaving(true);
+    const res = await saveSupplierToSupabase(payload, editingSupplier?.id);
+    setSupSaving(false);
+
+    if ('error' in res) {
+      setSupFormError(res.error);
+      return;
+    }
+
+    setSuppliers(res.suppliers);
+    if (!editingSupplier && res.saved) {
+      setPoSupplierId(res.saved.id);
     }
     setShowSupplierModal(false);
     showToast(editingSupplier ? 'Supplier updated.' : 'Supplier added.');
@@ -409,8 +524,8 @@ export function InventoryManagement() {
               </select>
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-hidden">
+              <table className="responsive-table text-left">
                 <thead>
                   <tr className="border-b border-[#EBE5DF] text-[11px] font-bold uppercase tracking-wider text-stone-400">
                     <th className="py-3 px-4">Product</th>
@@ -436,17 +551,17 @@ export function InventoryManagement() {
                           onClick={() => setExpandedVariantKey(isExpanded ? null : rowKey)}
                           className="hover:bg-[#FAF7F2]/60 cursor-pointer"
                         >
-                          <td className="py-3 px-4 font-semibold text-[#221C1A]">
+                          <td data-label="Product" className="py-3 px-4 font-semibold text-[#221C1A]">
                             <span className="mr-1.5 text-[10px] text-stone-400">{isExpanded ? '▼' : '▶'}</span>
                             {row.productName}
                           </td>
-                          <td className="py-3 px-4 font-mono text-stone-600">{row.sku}</td>
-                          <td className="py-3 px-4 text-stone-600">{row.size}</td>
-                          <td className="py-3 px-4 text-stone-600">{row.category}</td>
-                          <td className="py-3 px-4 font-bold text-[#221C1A]">{row.stock}</td>
-                          <td className="py-3 px-4 text-stone-600">{row.supplier}</td>
-                          <td className="py-3 px-4 text-stone-600">{row.courier}</td>
-                          <td className="py-3 px-4">
+                          <td data-label="SKU" className="py-3 px-4 font-mono text-stone-600">{row.sku}</td>
+                          <td data-label="Size" className="py-3 px-4 text-stone-600">{row.size}</td>
+                          <td data-label="Category" className="py-3 px-4 text-stone-600">{row.category}</td>
+                          <td data-label="Stock" className="py-3 px-4 font-bold text-[#221C1A]">{row.stock}</td>
+                          <td data-label="Supplier" className="py-3 px-4 text-stone-600">{row.supplier}</td>
+                          <td data-label="Courier" className="py-3 px-4 text-stone-600">{row.courier}</td>
+                          <td data-label="Status" className="py-3 px-4">
                             <span
                               className={`inline-flex px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
                                 row.status === 'Out of Stock'
@@ -865,8 +980,8 @@ export function InventoryManagement() {
               )}
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+            <div className="bg-white rounded-2xl border border-[#EBE5DF] overflow-hidden">
+              <table className="responsive-table text-left">
                 <thead>
                   <tr className="border-b border-[#EBE5DF] text-[11px] font-bold uppercase tracking-wider text-stone-400">
                     <th className="py-3 px-4">Supplier</th>
@@ -881,17 +996,17 @@ export function InventoryManagement() {
                 <tbody className="divide-y divide-stone-100 text-xs">
                   {suppliers.map((s) => (
                     <tr key={s.id} className="hover:bg-[#FAF7F2]/60">
-                      <td className="py-3 px-4 font-semibold text-[#221C1A]">{s.name}</td>
-                      <td className="py-3 px-4 text-stone-600">{s.contactPerson || '—'}</td>
-                      <td className="py-3 px-4">
+                      <td data-label="Supplier" className="py-3 px-4 font-semibold text-[#221C1A]">{s.name}</td>
+                      <td data-label="Contact" className="py-3 px-4 text-stone-600">{s.contactPerson || '—'}</td>
+                      <td data-label="Phone & Email" className="py-3 px-4">
                         <div className="text-[#221C1A]">{s.phone || '—'}</div>
-                        <div className="text-[11px] text-stone-500">{s.email || '—'}</div>
+                        <div className="text-[11px] text-stone-500 break-all">{s.email || '—'}</div>
                       </td>
-                      <td className="py-3 px-4 text-stone-600">{s.address || '—'}</td>
-                      <td className="py-3 px-4 text-stone-600">{s.inboundCourier}</td>
-                      <td className="py-3 px-4 text-stone-600">{s.linkedBrands || '—'}</td>
+                      <td data-label="Address" className="py-3 px-4 text-stone-600">{s.address || '—'}</td>
+                      <td data-label="Courier" className="py-3 px-4 text-stone-600">{s.inboundCourier}</td>
+                      <td data-label="Linked Brands" className="py-3 px-4 text-stone-600">{s.linkedBrands || '—'}</td>
                       {isOwner && (
-                        <td className="py-3 px-4 text-right">
+                        <td data-label="Action" className="py-3 px-4 text-right">
                           <button
                             onClick={() => openEditSupplier(s)}
                             className="px-3 py-1 rounded-lg border border-[#EBE5DF] text-xs font-semibold text-[#B86544] hover:bg-[#FAF7F2]"
@@ -902,6 +1017,13 @@ export function InventoryManagement() {
                       )}
                     </tr>
                   ))}
+                  {suppliers.length === 0 && (
+                    <tr>
+                      <td colSpan={isOwner ? 7 : 6} className="py-8 text-center text-stone-400">
+                        No suppliers added yet.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -914,68 +1036,220 @@ export function InventoryManagement() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form
             onSubmit={handleAddSupplierSubmit}
-            className="bg-white rounded-2xl border border-[#EBE5DF] p-6 w-full max-w-md space-y-3"
+            className="bg-white rounded-2xl border border-[#EBE5DF] p-5 sm:p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto space-y-3"
           >
             <h3 className="text-base font-bold text-[#221C1A]">
               {editingSupplier ? 'Edit Supplier' : 'Add Supplier'}
             </h3>
-            <input
-              type="text"
-              required
-              placeholder="Supplier Name *"
-              value={newSupName}
-              onChange={(e) => setNewSupName(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
-            />
-            <input
-              type="text"
-              placeholder="Contact Person"
-              value={newSupContact}
-              onChange={(e) => setNewSupContact(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
-            />
-            <div className="grid grid-cols-2 gap-2">
+
+            {supFormError && (
+              <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+                {supFormError}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                Supplier Name <span className="text-red-500">*</span>
+              </label>
               <input
                 type="text"
-                placeholder="Phone"
-                value={newSupPhone}
-                onChange={(e) => setNewSupPhone(e.target.value)}
-                className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
-              />
-              <input
-                type="email"
-                placeholder="Email"
-                value={newSupEmail}
-                onChange={(e) => setNewSupEmail(e.target.value)}
+                required
+                placeholder="Supplier Name"
+                value={newSupName}
+                onChange={(e) => setNewSupName(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
               />
             </div>
-            <input
-              type="text"
-              placeholder="Address"
-              value={newSupAddress}
-              onChange={(e) => setNewSupAddress(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
-            />
-            <select
-              value={newSupCourier}
-              onChange={(e) => setNewSupCourier(e.target.value as InboundCourier)}
-              className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
-            >
-              {INBOUND_COURIERS.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              placeholder="Brands or Products Supplied (e.g. American Crew, Dyson)"
-              value={newSupBrands}
-              onChange={(e) => setNewSupBrands(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
-            />
-            <div className="flex justify-end gap-2">
+
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                Contact Person <span className="text-red-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Contact Person"
+                value={newSupContact}
+                onChange={(e) => setNewSupContact(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                  Phone (09xxxxxxxxx) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="09171234567"
+                  value={newSupPhone}
+                  onChange={(e) => setNewSupPhone(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                  Email <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="orders@supplier.ph"
+                  value={newSupEmail}
+                  onChange={(e) => setNewSupEmail(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                />
+              </div>
+            </div>
+
+            {editingSupplier && newSupAddress && !editingSupplier.province && (
+              <p className="text-[11px] text-stone-500 bg-[#FAF7F2] px-3 py-1.5 rounded-lg border border-[#EBE5DF]">
+                Previous address: {newSupAddress}
+              </p>
+            )}
+
+            {psgcData && !psgcFailed ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <SearchableSelect
+                  label="Province"
+                  required
+                  value={newSupProvince}
+                  options={psgcData.provinces.map((p) => p.name)}
+                  placeholder="Select province"
+                  onChange={(val) => {
+                    setNewSupProvince(val);
+                    setNewSupCity('');
+                    setNewSupBarangay('');
+                  }}
+                />
+                <SearchableSelect
+                  label="City / Municipality"
+                  required
+                  value={newSupCity}
+                  options={getCitiesForProvince(psgcData, newSupProvince).map((c) => c.name)}
+                  placeholder="Select city"
+                  disabled={!newSupProvince}
+                  onChange={(val) => {
+                    setNewSupCity(val);
+                    setNewSupBarangay('');
+                  }}
+                />
+                <SearchableSelect
+                  label="Barangay"
+                  required
+                  value={newSupBarangay}
+                  options={getBarangaysForCity(psgcData, newSupProvince, newSupCity)}
+                  placeholder="Select barangay"
+                  disabled={!newSupCity}
+                  onChange={(val) => setNewSupBarangay(val)}
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                    Province <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Province"
+                    value={newSupProvince}
+                    onChange={(e) => setNewSupProvince(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                    City / Municipality <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="City / Municipality"
+                    value={newSupCity}
+                    onChange={(e) => setNewSupCity(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                    Barangay <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Barangay"
+                    value={newSupBarangay}
+                    onChange={(e) => setNewSupBarangay(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                  Street / Building <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Unit, Building, Street Name"
+                  value={newSupStreet}
+                  onChange={(e) => setNewSupStreet(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                  ZIP Code
+                </label>
+                <input
+                  type="text"
+                  placeholder="Optional"
+                  value={newSupZip}
+                  onChange={(e) => setNewSupZip(e.target.value)}
+                  className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                Usual Inbound Courier <span className="text-red-500">*</span>
+              </label>
+              <select
+                value={newSupCourier}
+                onChange={(e) => setNewSupCourier(e.target.value as InboundCourier)}
+                className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs bg-white"
+              >
+                {INBOUND_COURIERS.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-600 mb-1">
+                Linked Brands / Products
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. American Crew, Dyson"
+                value={newSupBrands}
+                onChange={(e) => setNewSupBrands(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl border border-[#EBE5DF] text-xs"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setShowSupplierModal(false)}
@@ -985,9 +1259,10 @@ export function InventoryManagement() {
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[#B86544] text-white text-xs font-semibold"
+                disabled={supSaving}
+                className="px-4 py-2 rounded-xl bg-[#B86544] text-white text-xs font-semibold disabled:opacity-60"
               >
-                Save Supplier
+                {supSaving ? 'Saving...' : 'Save Supplier'}
               </button>
             </div>
           </form>

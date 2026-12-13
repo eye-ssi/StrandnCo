@@ -141,6 +141,7 @@ function mapSupabaseRowToProduct(row: any, index: number): ManagedProduct {
   const rawStatus = String(row.status || 'active').trim().toLowerCase();
   return {
     ...migrated,
+    supplierId: row.supplier_id ? String(row.supplier_id) : migrated.supplierId,
     status: rawStatus === 'inactive' ? 'Inactive' : 'Active',
     createdAt: row.created_at || migrated.createdAt,
   };
@@ -156,7 +157,7 @@ export async function syncProductsFromSupabase(): Promise<ManagedProduct[]> {
     try {
       const { data, error } = await supabase
         .from('products')
-        .select('id, name, description, category, price, sku, weight, images, stock, has_variants, variants, created_at, status')
+        .select('id, name, description, category, price, sku, weight, images, stock, has_variants, variants, created_at, status, supplier_id')
         .order('created_at', { ascending: false });
 
       if (error || !Array.isArray(data)) {
@@ -229,6 +230,7 @@ export function saveProduct(product: ManagedProduct): ManagedProduct[] {
           stock: normalized.stock,
           has_variants: normalized.hasVariants,
           variants: normalized.variants,
+          supplier_id: normalized.supplierId || null,
           status: normalized.status === 'Inactive' ? 'inactive' : 'active',
           created_at: normalized.createdAt,
         },

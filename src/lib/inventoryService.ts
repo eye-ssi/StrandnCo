@@ -1,6 +1,7 @@
 import { getProducts, saveAllProducts } from './productService';
 import { logActivity } from './activityService';
 import { createBatchFromReceive } from './batchService';
+import { supabase } from './supabase';
 
 export type StockStatus = 'Out of Stock' | 'Low Stock' | 'In Stock';
 
@@ -14,8 +15,29 @@ export interface Supplier {
   phone: string;
   email: string;
   address: string;
+  province?: string;
+  city?: string;
+  barangay?: string;
+  street?: string;
+  zip?: string;
   inboundCourier: InboundCourier;
   linkedBrands: string;
+}
+
+export function normalizePhPhone(raw: string): string {
+  const stripped = String(raw || '').replace(/[\s-]/g, '');
+  if (stripped.startsWith('+63')) {
+    return '0' + stripped.slice(3);
+  }
+  return stripped;
+}
+
+export function isValidPhPhone(raw: string): boolean {
+  return /^09\d{9}$/.test(normalizePhPhone(raw));
+}
+
+export function isValidEmail(raw: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(raw || '').trim());
 }
 
 export interface StockOrderItem {
@@ -126,6 +148,123 @@ export function updateSupplier(id: string, updates: Omit<Supplier, 'id'>): Suppl
   const updated = list.map((s) => (s.id === id ? { id, ...updates } : s));
   localStorage.setItem(SUPPLIERS_KEY, JSON.stringify(updated));
   return updated;
+}
+
+function mapSupabaseSupplier(row: Record<string, unknown>): Supplier {
+  return {
+    id: String(row.id || ''),
+    name: String(row.name || ''),
+    contactPerson: String(row.contact_person || ''),
+    phone: String(row.phone || ''),
+    email: String(row.email || ''),
+    address: String(row.address || ''),
+    province: String(row.province || ''),
+    city: String(row.city || ''),
+    barangay: String(row.barangay || ''),
+    street: String(row.street || ''),
+    zip: String(row.zip || ''),
+    inboundCourier: String(row.inbound_courier || 'J&T Express') as InboundCourier,
+    linkedBrands: String(row.linked_brands || ''),
+  };
+}
+
+export async function syncSuppliersFromSupabase(): Promise<Supplier[]> {
+  if (!supabase) return getSuppliers();
+  const { data, error } = await supabase
+    .from('suppliers')
+    .select('id, name, contact_person, phone, email, address, province, city, barangay, street, zip, inbound_courier, linked_brands, is_test')
+    .eq('is_test', false)
+    .order('name');
+
+  if (error || !Array.isArray(data)) {
+    if (error) console.warn('[inventoryService] Supabase suppliers fetch failed:', error.message);
+    return getSuppliers();
+  }
+
+  const mapped = data.map((row) => mapSupabaseSupplier(row as Record<string, unknown>));
+  localStorage.setItem(SUPPLIERS_KEY, JSON.stringify(mapped));
+  return mapped;
+}
+
+export async function saveSupplierToSupabase(
+  input: Omit<Supplier, 'id'>,
+  existingId?: string
+): Promise<{ ok: true; suppliers: Supplier[]; saved: Supplier } | { ok: false; error: string }> {
+  const cleanPhone = normalizePhPhone(input.phone);
+  if (!input.name.trim()) return { ok: false, error: 'Supplier name is required.' };
+  if (!input.contactPerson.trim()) return { ok: false, error: 'Contact person is required.' };
+  if (!isValidPhPhone(cleanPhone)) {
+    return { ok: false, error: 'Phone number must be 11 digits starting with 09 (or +639).' };
+  }
+  if (!isValidEmail(input.email)) return { ok: false, error: 'Please enter a valid email address.' };
+  if (!input.province?.trim() || !input.city?.trim() || !input.barangay?.trim() || !input.street?.trim()) {
+    return { ok: false, error: 'Complete address (province, city, barangay, and street) is required.' };
+  }
+  if (!INBOUND_COURIERS.includes(input.inboundCourier)) {
+    return { ok: false, error: 'Please select an allowed courier.' };
+  }
+
+  const normalizedInput: Omit<Supplier, 'id'> = {
+    ...input,
+    name: input.name.trim(),
+    contactPerson: input.contactPerson.trim(),
+    phone: cleanPhone,
+    email: input.email.trim(),
+    province: input.province.trim(),
+    city: input.city.trim(),
+    barangay: input.barangay.trim(),
+    street: input.street.trim(),
+    zip: (input.zip || '').trim(),
+    linkedBrands: input.linkedBrands.trim(),
+  };
+
+  if (!supabase) {
+    const updated = existingId
+      ? updateSupplier(existingId, normalizedInput)
+      : addSupplier(normalizedInput);
+    const saved = existingId
+      ? updated.find((s) => s.id === existingId)!
+      : updated[updated.length - 1];
+    return { ok: true, suppliers: updated, saved };
+  }
+
+  const token = localStorage.getItem('strand_portal_token') || '';
+  if (!token) {
+    return { ok: false, error: 'Please sign out and sign back in to save suppliers.' };
+  }
+
+  const { data, error } = await supabase.rpc('upsert_supplier', {
+    p_token: token,
+    p_id: existingId || null,
+    p_name: normalizedInput.name,
+    p_contact_person: normalizedInput.contactPerson,
+    p_phone: normalizedInput.phone,
+    p_email: normalizedInput.email,
+    p_province: normalizedInput.province,
+    p_city: normalizedInput.city,
+    p_barangay: normalizedInput.barangay,
+    p_street: normalizedInput.street,
+    p_zip: normalizedInput.zip || '',
+    p_inbound_courier: normalizedInput.inboundCourier,
+    p_linked_brands: normalizedInput.linkedBrands,
+    p_is_test: false,
+  });
+
+  if (error || !data) {
+    console.error('[inventoryService] upsert_supplier failed:', error);
+    const msg = error?.message || '';
+    if (msg.toLowerCase().includes('only the store owner')) {
+      return { ok: false, error: 'Only the store owner can add or edit suppliers.' };
+    }
+    if (msg.toLowerCase().includes('portal login required')) {
+      return { ok: false, error: 'Your session expired. Please sign out and sign in again.' };
+    }
+    return { ok: false, error: 'Could not save supplier. Please check all fields and try again.' };
+  }
+
+  const saved = mapSupabaseSupplier(data as Record<string, unknown>);
+  const suppliers = await syncSuppliersFromSupabase();
+  return { ok: true, suppliers, saved };
 }
 
 export function getStockOrders(): StockOrder[] {

@@ -57,3 +57,53 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .page-skeleton { animation: none; }
 }
+
+/* Shared responsive table: clean wrap on desktop/tablet, cards below 900px */
+.responsive-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+@media (max-width: 899px) {
+  .responsive-table thead {
+    display: none;
+  }
+
+  .responsive-table tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .responsive-table tr {
+    display: block;
+    width: 100%;
+    border: 1px solid #EBE5DF;
+    border-radius: 0.75rem;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+    background: #FFFFFF;
+  }
+
+  .responsive-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.35rem 0;
+    border: 0;
+    text-align: right;
+    word-break: break-word;
+  }
+
+  .responsive-table td::before {
+    content: attr(data-label);
+    font-size: 0.6875rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #78716C;
+    text-align: left;
+    flex-shrink: 0;
+  }
+}

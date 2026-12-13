@@ -1,6 +1,7 @@
 import React, { createContext, useState, useEffect, useContext } from 'react';
 import { getPortalUsers } from '@/lib/usersService';
 import { logActivity } from '@/lib/activityService';
+import { supabase } from '@/lib/supabase';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -20,6 +21,7 @@ type AuthContextType = {
 };
 
 const STORAGE_KEY = 'strand_admin';
+export const PORTAL_TOKEN_KEY = 'strand_portal_token';
 
 function normalizeRole(role: string): AdminRole {
   if (role === 'owner' || role === 'admin') return 'owner';
@@ -79,6 +81,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
       setUser(adminUser);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(adminUser));
+      if (supabase && !bypassPasswordCheck) {
+        void supabase
+          .rpc('portal_sign_in', { login_email: normalizedEmail, login_password: password })
+          .then(({ data, error }) => {
+            if (!error && typeof data === 'string') {
+              localStorage.setItem(PORTAL_TOKEN_KEY, data);
+            }
+          });
+      }
       logActivity({
         module: 'Login',
         action: 'Signed in to portal',
@@ -93,6 +104,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const logout = (): void => {
+    const token = localStorage.getItem(PORTAL_TOKEN_KEY);
+    if (supabase && token) {
+      void supabase.rpc('portal_sign_out', { token });
+    }
+    localStorage.removeItem(PORTAL_TOKEN_KEY);
     if (user) {
       logActivity({
         module: 'Login',

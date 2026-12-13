@@ -9,7 +9,7 @@ import {
   ManagedProduct,
   ManagedVariant,
 } from '@/lib/productService';
-import { getSuppliers } from '@/lib/inventoryService';
+import { getSuppliers, syncSuppliersFromSupabase, Supplier } from '@/lib/inventoryService';
 
 const CATEGORIES = [
   'Shampoo',
@@ -24,7 +24,10 @@ export function AddEditProduct() {
   const navigate = useNavigate();
   const isEditing = Boolean(id);
 
-  const suppliers = getSuppliers();
+  const [suppliers, setSuppliers] = useState<Supplier[]>(() => getSuppliers());
+  useEffect(() => {
+    void syncSuppliersFromSupabase().then(setSuppliers);
+  }, []);
   const [formData, setFormData] = useState({
     name: '',
     sku: '',
