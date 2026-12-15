@@ -107,7 +107,10 @@ export function Checkout() {
         customerId: customer?.id || `cust-${Date.now()}`,
         customerName: formData.fullName.trim(),
         customerEmail: formData.email.trim(),
+        customerPhone: formData.phone.trim(),
         deliveryAddress: fullAddress,
+        city: formData.city,
+        postalCode: formData.postalCode,
         courier: 'J&T Express',
       });
 

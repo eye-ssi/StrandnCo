@@ -177,7 +177,10 @@ export default async function handler(req: any, res: any) {
       customerId,
       customerName,
       customerEmail,
+      customerPhone,
       deliveryAddress,
+      city,
+      postalCode,
       courier,
       origin,
     } = req.body || {};
@@ -290,6 +293,28 @@ export default async function handler(req: any, res: any) {
       const stockRes = await deductOrderStock(supabase, authoritativeItems);
       if (stockRes.ok === false) {
         return res.status(400).json({ error: stockRes.error });
+      }
+
+      // Ensure customer exists in public.customers so orders_customer_id_fkey passes
+      const { error: custErr } = await supabase.from('customers').upsert(
+        {
+          id: String(customerId),
+          name: String(customerName).trim(),
+          email: String(customerEmail).trim().toLowerCase(),
+          phone: String(customerPhone || ''),
+          address: String(deliveryAddress || ''),
+          city: String(city || ''),
+          postal_code: String(postalCode || ''),
+          total_orders: 0,
+          total_spent: 0,
+          created_at: new Date().toISOString(),
+        },
+        { onConflict: 'id', ignoreDuplicates: true }
+      );
+
+      if (custErr) {
+        await restoreOrderStock(supabase, authoritativeItems);
+        return res.status(500).json({ error: `Could not sync customer: ${custErr.message}` });
       }
 
       const { error: insertErr } = await supabase.from('orders').insert({

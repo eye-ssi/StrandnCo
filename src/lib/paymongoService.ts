@@ -17,7 +17,10 @@ export interface CreateCheckoutSessionInput {
   customerId: string;
   customerName: string;
   customerEmail: string;
+  customerPhone?: string;
   deliveryAddress?: string;
+  city?: string;
+  postalCode?: string;
   courier?: string;
 }
 

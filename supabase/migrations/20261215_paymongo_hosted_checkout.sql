@@ -93,3 +93,5 @@ CREATE TRIGGER trg_orders_protect_payment_update
   BEFORE UPDATE ON public.orders
   FOR EACH ROW
   EXECUTE FUNCTION public.orders_protect_payment_columns_update();
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.orders, public.paymongo_webhook_events, public.products, public.customers TO service_role;
