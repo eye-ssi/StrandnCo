@@ -19,11 +19,14 @@ import {
 } from '@/lib/orderService';
 
 const PAYMENT_STATUS_BADGE: Record<PaymentStatus, string> = {
+  unpaid: 'bg-amber-100 text-amber-800',
   pending: 'bg-amber-100 text-amber-800',
   paid: 'bg-emerald-100 text-emerald-700',
   failed: 'bg-red-100 text-red-700',
   cancelled: 'bg-stone-200 text-stone-700',
+  expired: 'bg-stone-200 text-stone-700',
   refunded: 'bg-purple-100 text-purple-700',
+  needs_refund_review: 'bg-rose-100 text-rose-700',
 };
 
 const STATUS_BADGE: Record<OrderStatus, string> = {

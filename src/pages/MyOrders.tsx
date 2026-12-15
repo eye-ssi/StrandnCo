@@ -4,11 +4,16 @@ import { Bell, Package } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
 import { useCustomerAuth } from '@/context/CustomerAuthContext';
 import {
+  cancelOnlineOrder as cancelLocalOrder,
   formatPaymentMethodLabel,
   FulfillmentStatus,
   getOnlineOrders,
   ManagedOrder,
+  normalizePaymentMethod,
+  PaymentStatus,
+  saveOnlineOrders,
 } from '@/lib/orderService';
+import { cancelPayMongoOrder, createPayMongoCheckoutSession } from '@/lib/paymongoService';
 
 const ORDER_STATUS_LABEL: Record<FulfillmentStatus, string> = {
   pending: 'Pending',
@@ -41,7 +46,63 @@ export function MyOrders() {
     );
   });
   const [statusNotice, setStatusNotice] = useState<string>('');
+  const [actionError, setActionError] = useState<string>('');
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const prevStatusRef = useRef<Record<string, FulfillmentStatus>>({});
+
+  const handleCancelOrder = async (order: ManagedOrder) => {
+    if (!customer) return;
+    setActionError('');
+    setBusyOrderId(order.id);
+    try {
+      const serverRes = await cancelPayMongoOrder(order.id, customer.id);
+      if (!serverRes.ok) {
+        setActionError(serverRes.error || 'Unable to cancel this order.');
+        return;
+      }
+      cancelLocalOrder(order.id, 'Customer cancelled unpaid order', 'Customer');
+      setOrders(
+        getOnlineOrders().filter(
+          (o) =>
+            o.customerId === customer.id ||
+            o.customerName.toLowerCase() === customer.name.toLowerCase()
+        )
+      );
+      setStatusNotice(`Order ${order.id} has been cancelled.`);
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleRetryPayment = async (order: ManagedOrder) => {
+    if (!customer) return;
+    setActionError('');
+    setBusyOrderId(order.id);
+    try {
+      const method =
+        order.paymentMethod === 'maya'
+          ? 'maya'
+          : order.paymentMethod === 'qrph'
+            ? 'qrph'
+            : 'gcash';
+      const session = await createPayMongoCheckoutSession({
+        orderId: order.id,
+        retry: true,
+        paymentMethod: method,
+        items: order.items,
+        customerId: customer.id,
+        customerName: customer.name,
+        customerEmail: customer.email,
+      });
+      if (!session.ok) {
+        setActionError(session.error || 'Unable to retry payment.');
+        return;
+      }
+      window.location.href = session.checkoutUrl;
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
 
   useEffect(() => {
     const map: Record<string, FulfillmentStatus> = {};
@@ -74,7 +135,91 @@ export function MyOrders() {
       setOrders(mine);
     };
 
-    const interval = setInterval(refresh, 5000);
+    const syncFromServer = async () => {
+      try {
+        const res = await fetch(
+          `/api/paymongo-verify?customerId=${encodeURIComponent(customer.id)}`
+        );
+        if (!res.ok) return;
+        const json = await res.json();
+        const serverOrders: any[] = Array.isArray(json?.orders) ? json.orders : [];
+        if (serverOrders.length === 0) return;
+
+        const allLocal = getOnlineOrders();
+        const localMap = new Map(allLocal.map((o) => [o.id, o]));
+        let changed = false;
+
+        for (const s of serverOrders) {
+          const existing = localMap.get(s.id);
+          const mappedOrderStatus: FulfillmentStatus =
+            s.status === 'cancelled'
+              ? 'cancelled'
+              : s.status === 'delivered' || s.status === 'completed'
+                ? 'completed'
+                : s.status === 'shipped'
+                  ? 'ready_for_delivery'
+                  : s.status === 'processing'
+                    ? 'preparing'
+                    : 'pending';
+          const mappedPayStatus = (s.payment_status || 'unpaid') as PaymentStatus;
+
+          if (existing) {
+            if (
+              existing.paymentStatus !== mappedPayStatus ||
+              existing.orderStatus !== mappedOrderStatus ||
+              existing.paymentReference !== (s.paymongo_payment_id || existing.paymentReference)
+            ) {
+              localMap.set(s.id, {
+                ...existing,
+                paymentStatus: mappedPayStatus,
+                orderStatus: mappedOrderStatus,
+                paymentReference: s.paymongo_payment_id || existing.paymentReference,
+                paidAt: s.paid_at || existing.paidAt,
+                amountPaid: s.amount_paid ?? existing.amountPaid,
+              });
+              changed = true;
+            }
+          } else {
+            localMap.set(s.id, {
+              id: s.id,
+              customerId: s.customer_id,
+              customerName: s.customer_name,
+              items: Array.isArray(s.items) ? s.items : [],
+              subtotal: Number(s.subtotal || s.total || 0),
+              total: Number(s.total || 0),
+              status: s.status === 'cancelled' ? 'Cancelled' : s.status === 'delivered' ? 'Delivered' : 'Placed',
+              orderStatus: mappedOrderStatus,
+              paymentMethod: normalizePaymentMethod(s.payment_method),
+              paymentStatus: mappedPayStatus,
+              paymentReference: s.paymongo_payment_id || s.paymongo_checkout_id || null,
+              amountPaid: s.amount_paid ?? null,
+              paidAt: s.paid_at ?? null,
+              orderType: 'online',
+              gcashRef: '',
+              deliveryAddress: s.delivery_address || '',
+              courier: s.courier || 'J&T Express',
+              trackingNumber: s.tracking_number || '',
+              createdAt: s.created_at,
+              statusHistory: [],
+            });
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          saveOnlineOrders(Array.from(localMap.values()));
+          refresh();
+        }
+      } catch {
+        // Ignore network errors during background poll
+      }
+    };
+
+    void syncFromServer();
+    const interval = setInterval(() => {
+      refresh();
+      void syncFromServer();
+    }, 5000);
     window.addEventListener('storage', refresh);
     return () => {
       clearInterval(interval);
@@ -106,6 +251,12 @@ export function MyOrders() {
           <div className="mb-6 rounded-xl border border-[#C88A75] bg-white px-4 py-3 flex items-center gap-2.5 shadow-xs">
             <Bell className="w-4 h-4 text-[#B86544] flex-shrink-0" />
             <p className="text-xs font-semibold text-[#221C1A]">{statusNotice}</p>
+          </div>
+        )}
+
+        {actionError && (
+          <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">
+            {actionError}
           </div>
         )}
 
@@ -151,11 +302,35 @@ export function MyOrders() {
                     </p>
                   </div>
 
-                  <div className="text-right">
-                    <p className="text-[11px] text-stone-400 uppercase font-semibold">Total</p>
-                    <p className="text-base font-extrabold text-[#B86544]">
-                      ₱{order.total.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
-                    </p>
+                  <div className="text-right space-y-2">
+                    <div>
+                      <p className="text-[11px] text-stone-400 uppercase font-semibold">Total</p>
+                      <p className="text-base font-extrabold text-[#B86544]">
+                        ₱{order.total.toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                      </p>
+                    </div>
+                    {order.orderStatus === 'pending' && order.paymentStatus !== 'paid' && (
+                      <div className="flex items-center justify-end gap-2">
+                        {order.paymentMethod !== 'cod' && (
+                          <button
+                            type="button"
+                            disabled={busyOrderId === order.id}
+                            onClick={() => handleRetryPayment(order)}
+                            className="px-3 py-1.5 rounded-lg bg-[#B86544] hover:bg-[#a05537] text-white text-[11px] font-semibold disabled:opacity-50"
+                          >
+                            Retry Payment
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyOrderId === order.id}
+                          onClick={() => handleCancelOrder(order)}
+                          className="px-3 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold disabled:opacity-50"
+                        >
+                          {busyOrderId === order.id ? 'Cancelling...' : 'Cancel Order'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -22,13 +22,22 @@ export type FulfillmentStatus =
   | 'rejected'
   | 'cancelled';
 export type CanonicalStatus = 'Pending' | 'Processing' | 'Completed' | 'Cancelled' | 'Refunded';
-export type PaymentMethodCode = 'gcash' | 'maya' | 'cod' | 'cash';
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'cancelled' | 'refunded';
+export type PaymentMethodCode = 'gcash' | 'maya' | 'qrph' | 'cod' | 'cash';
+export type PaymentStatus =
+  | 'unpaid'
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'cancelled'
+  | 'expired'
+  | 'refunded'
+  | 'needs_refund_review';
 export type OrderType = 'online' | 'walk_in';
 
 export function normalizePaymentMethod(method?: string): PaymentMethodCode {
   const m = (method || '').trim().toLowerCase();
   if (m === 'maya' || m === 'paymaya') return 'maya';
+  if (m === 'qrph' || m === 'qr ph') return 'qrph';
   if (m === 'cod' || m === 'cash on delivery') return 'cod';
   if (m === 'cash') return 'cash';
   return 'gcash';
@@ -38,6 +47,7 @@ export function formatPaymentMethodLabel(method?: string): string {
   const code = normalizePaymentMethod(method);
   if (code === 'gcash') return 'GCash';
   if (code === 'maya') return 'Maya';
+  if (code === 'qrph') return 'QR Ph';
   if (code === 'cod') return 'Cash on Delivery';
   return 'Cash';
 }

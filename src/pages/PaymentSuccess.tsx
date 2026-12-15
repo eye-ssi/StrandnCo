@@ -12,28 +12,45 @@ import { verifyPayMongoPaymentStatus } from '@/lib/paymongoService';
 export function PaymentSuccess() {
   const [searchParams] = useSearchParams();
   const orderId = searchParams.get('orderId') || '';
-  const sessionId = searchParams.get('sessionId');
 
   const [order, setOrder] = useState<ManagedOrder | undefined>(() =>
     getOnlineOrderById(orderId)
   );
-  const [checking, setChecking] = useState(Boolean(sessionId && !sessionId.startsWith('MOCK-')));
+  const isCod = order?.paymentMethod === 'cod';
+  const [serverPaid, setServerPaid] = useState(Boolean(order?.paymentStatus === 'paid'));
+  const [checking, setChecking] = useState(!isCod && Boolean(orderId));
 
   useEffect(() => {
-    if (!orderId) return;
-    if (sessionId && !sessionId.startsWith('MOCK-')) {
-      setChecking(true);
-      verifyPayMongoPaymentStatus(orderId, sessionId).then((res) => {
-        if (res.order) setOrder(res.order);
-        setChecking(false);
-      });
-    } else {
-      setOrder(getOnlineOrderById(orderId));
+    if (!orderId || isCod) {
+      setChecking(false);
+      return;
     }
-  }, [orderId, sessionId]);
 
-  const isCod = order?.paymentMethod === 'cod';
-  const isPaid = order?.paymentStatus === 'paid';
+    let active = true;
+    const pollStatus = async () => {
+      const res = await verifyPayMongoPaymentStatus(orderId);
+      if (!active) return;
+      if (res.order) setOrder(res.order);
+      if (res.paid) {
+        setServerPaid(true);
+        setChecking(false);
+      } else {
+        setChecking(false);
+      }
+    };
+
+    void pollStatus();
+    const timer = window.setInterval(() => {
+      if (!serverPaid) void pollStatus();
+    }, 3000);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [orderId, isCod, serverPaid]);
+
+  const isPaid = serverPaid || order?.paymentStatus === 'paid';
 
   return (
     <div className="min-h-screen bg-[#FAF7F2] text-[#221C1A] flex flex-col font-sans">
@@ -48,21 +65,21 @@ export function PaymentSuccess() {
           )}
 
           <h1 className="text-2xl font-serif font-bold text-[#221C1A]">
-            {checking
-              ? 'Verifying Payment...'
-              : isCod
-                ? 'Order Confirmed'
-                : isPaid
-                  ? 'Payment Successful'
-                  : 'Order Received'}
+            {isCod
+              ? 'Order Confirmed'
+              : isPaid
+                ? 'Payment Successful'
+                : checking
+                  ? 'Checking Payment...'
+                  : 'Waiting for Confirmation'}
           </h1>
 
           <p className="text-xs text-stone-500 mt-1.5">
             {isCod
               ? 'Your Cash on Delivery order has been placed. Please prepare exact cash upon delivery.'
               : isPaid
-                ? 'Thank you for your purchase with Strand & Co. by JACOH.'
-                : 'Your order is awaiting payment confirmation from PayMongo.'}
+                ? 'Your payment has been confirmed by PayMongo.'
+                : 'Waiting for confirmation from PayMongo webhook. Your order will automatically update to Paid once confirmed.'}
           </p>
 
           {order ? (
@@ -92,7 +109,7 @@ export function PaymentSuccess() {
                       : 'bg-amber-100 text-amber-800'
                   }`}
                 >
-                  {order.paymentStatus}
+                  {isPaid ? 'paid' : order.paymentStatus}
                 </span>
               </div>
               <div className="flex justify-between">

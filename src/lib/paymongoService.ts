@@ -1,25 +1,33 @@
-import { getOnlineOrderById, markOrderPaid, ManagedOrder } from './orderService';
+import { getOnlineOrderById, ManagedOrder } from './orderService';
 
-export type OnlinePayMongoMethod = 'gcash' | 'maya';
+export type OnlinePayMongoMethod = 'gcash' | 'maya' | 'qrph';
 
 export interface CreateCheckoutSessionInput {
-  orderId: string;
+  orderId?: string;
+  retry?: boolean;
   paymentMethod: OnlinePayMongoMethod;
   items: Array<{
     productId: string;
     productName: string;
+    variantId?: string;
     variant: string;
     qty: number;
     price: number;
   }>;
+  customerId: string;
   customerName: string;
   customerEmail: string;
+  deliveryAddress?: string;
+  courier?: string;
 }
 
 export interface CreateCheckoutSessionResult {
+  ok: boolean;
   mockMode: boolean;
+  orderId: string;
   checkoutUrl: string;
   sessionId: string;
+  error?: string;
 }
 
 export async function createPayMongoCheckoutSession(
@@ -35,87 +43,97 @@ export async function createPayMongoCheckoutSession(
       }),
     });
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.mockMode === false && data.checkoutUrl) {
-        return {
-          mockMode: false,
-          checkoutUrl: data.checkoutUrl,
-          sessionId: data.sessionId || '',
-        };
-      }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.checkoutUrl) {
+      return {
+        ok: true,
+        mockMode: false,
+        orderId: String(data.orderId || input.orderId || ''),
+        checkoutUrl: String(data.checkoutUrl),
+        sessionId: String(data.sessionId || ''),
+      };
+    }
+
+    if (res.status !== 404) {
+      return {
+        ok: false,
+        mockMode: false,
+        orderId: String(input.orderId || ''),
+        checkoutUrl: '',
+        sessionId: '',
+        error: data?.error || 'Unable to start PayMongo checkout session.',
+      };
     }
   } catch {
-    // Fall back to local mock mode when serverless API is unavailable or keys are empty
+    // Only fall back to local test page if serverless API route is unavailable (e.g. local vite dev)
   }
 
+  const fallbackOrderId = input.orderId || `SC-${Math.floor(100000 + Math.random() * 900000)}`;
   const mockSessionId = `MOCK-CS-${Date.now().toString(36).toUpperCase()}`;
   const checkoutUrl = `/payment/simulate?orderId=${encodeURIComponent(
-    input.orderId
+    fallbackOrderId
   )}&method=${encodeURIComponent(input.paymentMethod)}&sessionId=${encodeURIComponent(
     mockSessionId
   )}`;
 
   return {
+    ok: true,
     mockMode: true,
+    orderId: fallbackOrderId,
     checkoutUrl,
     sessionId: mockSessionId,
   };
 }
 
 export async function verifyPayMongoPaymentStatus(
-  orderId: string,
-  sessionId?: string | null
+  orderId: string
 ): Promise<{
   paid: boolean;
-  mockMode: boolean;
+  paymentStatus: string;
   order?: ManagedOrder;
   paymentReference?: string | null;
 }> {
   const localOrder = getOnlineOrderById(orderId);
 
-  if (!sessionId || sessionId.startsWith('MOCK-')) {
-    return {
-      paid: localOrder?.paymentStatus === 'paid',
-      mockMode: true,
-      order: localOrder,
-      paymentReference: localOrder?.paymentReference ?? null,
-    };
-  }
-
   try {
-    const res = await fetch(
-      `/api/paymongo-verify?orderId=${encodeURIComponent(orderId)}&sessionId=${encodeURIComponent(
-        sessionId
-      )}`
-    );
+    const res = await fetch(`/api/paymongo-verify?orderId=${encodeURIComponent(orderId)}`);
     if (res.ok) {
       const data = await res.json();
-      if (data.paid) {
-        const ref = data.paymentReference || sessionId;
-        const result = markOrderPaid(orderId, ref, data.amountPaid, 'PayMongo');
-        return {
-          paid: true,
-          mockMode: false,
-          order: result.ok ? result.order : localOrder,
-          paymentReference: ref,
-        };
-      }
       return {
-        paid: false,
-        mockMode: false,
+        paid: Boolean(data.paid),
+        paymentStatus: String(data.paymentStatus || (data.paid ? 'paid' : 'unpaid')),
         order: localOrder,
-        paymentReference: null,
+        paymentReference: data.paymongoPaymentId ?? null,
       };
     }
   } catch {
-    // ignore network errors and fall back to stored state
+    // ignore transient network errors
   }
 
   return {
     paid: localOrder?.paymentStatus === 'paid',
-    mockMode: false,
+    paymentStatus: localOrder?.paymentStatus || 'unpaid',
     order: localOrder,
     paymentReference: localOrder?.paymentReference ?? null,
   };
+}
+
+export async function cancelPayMongoOrder(
+  orderId: string,
+  customerId: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch('/api/paymongo-cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId, customerId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: data?.error || 'Unable to cancel this order.' };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Network error while cancelling order.' };
+  }
 }

@@ -73,10 +73,10 @@ export function PaymentSimulate() {
             <ShieldAlert className="w-5 h-5 text-amber-700 flex-shrink-0 mt-0.5" />
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                TEST MODE — Simulated {formatPaymentMethodLabel(method)} Payment
+                PayMongo Test Mode — {formatPaymentMethodLabel(method)} Checkout
               </p>
               <p className="text-[11px] text-amber-700 mt-0.5">
-                PayMongo API keys are not configured yet. No real money is being charged.
+                Supports GCash, Maya, and QR Ph authorization in PayMongo Test Mode.
               </p>
             </div>
           </div>
@@ -87,9 +87,9 @@ export function PaymentSimulate() {
             </div>
             <div>
               <h1 className="text-xl font-serif font-bold text-[#221C1A]">
-                Simulated {formatPaymentMethodLabel(method)} Checkout
+                {formatPaymentMethodLabel(method)} Test Checkout
               </h1>
-              <p className="text-xs text-stone-500">PayMongo Mock Gateway</p>
+              <p className="text-xs text-stone-500">PayMongo Test Mode (GCash, Maya, QR Ph)</p>
             </div>
           </div>
 

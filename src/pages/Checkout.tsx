@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Smartphone, Wallet, Banknote } from 'lucide-react';
+import { Smartphone, Wallet, Banknote, QrCode } from 'lucide-react';
 import { Navbar } from '@/components/Navbar';
 import { PH_LOCATIONS } from '@/lib/phLocations';
 import { createOnlineOrder } from '@/lib/orderService';
@@ -26,7 +26,7 @@ export function Checkout() {
     notes: '',
   });
 
-  const [selectedPayment, setSelectedPayment] = useState<'' | 'gcash' | 'maya' | 'cod'>('');
+  const [selectedPayment, setSelectedPayment] = useState<'' | 'gcash' | 'maya' | 'qrph' | 'cod'>('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -65,16 +65,71 @@ export function Checkout() {
         price: i.price,
       }));
 
-      const orderRes = createOnlineOrder({
-        id: generatedOrderId,
+      // Keep Cash on Delivery unchanged
+      if (selectedPayment === 'cod') {
+        const orderRes = createOnlineOrder({
+          id: generatedOrderId,
+          customerId: customer?.id || `cust-${Date.now()}`,
+          customerName: formData.fullName.trim(),
+          items: orderItems,
+          subtotal: totalPrice,
+          total: totalPrice,
+          paymentMethod: 'cod',
+          paymentStatus: 'pending',
+          paymentReference: null,
+          amountPaid: null,
+          paidAt: null,
+          orderType: 'online',
+          gcashRef: '',
+          deliveryAddress: fullAddress,
+          courier: 'J&T Express',
+          trackingNumber: '',
+          createdAt: new Date().toISOString(),
+        });
+
+        if (orderRes.ok === false) {
+          setErrors((prev) => ({ ...prev, submit: orderRes.error }));
+          return;
+        }
+
+        clearCart();
+        navigate(`/payment/success?orderId=${encodeURIComponent(generatedOrderId)}`, {
+          replace: true,
+        });
+        return;
+      }
+
+      // Online payment (GCash, Maya, QR Ph): create order + PayMongo session on server
+      const session = await createPayMongoCheckoutSession({
+        orderId: generatedOrderId,
+        paymentMethod: selectedPayment,
+        items: orderItems,
+        customerId: customer?.id || `cust-${Date.now()}`,
+        customerName: formData.fullName.trim(),
+        customerEmail: formData.email.trim(),
+        deliveryAddress: fullAddress,
+        courier: 'J&T Express',
+      });
+
+      if (!session.ok) {
+        setErrors((prev) => ({
+          ...prev,
+          submit: session.error || 'Failed to start PayMongo checkout.',
+        }));
+        return;
+      }
+
+      // Mirror in local state for My Orders / PaymentSuccess UI
+      createOnlineOrder({
+        id: session.orderId || generatedOrderId,
         customerId: customer?.id || `cust-${Date.now()}`,
         customerName: formData.fullName.trim(),
         items: orderItems,
         subtotal: totalPrice,
         total: totalPrice,
         paymentMethod: selectedPayment,
-        paymentStatus: 'pending',
-        paymentReference: null,
+        paymentStatus: 'unpaid',
+        paymentReference: session.sessionId || null,
         amountPaid: null,
         paidAt: null,
         orderType: 'online',
@@ -85,27 +140,7 @@ export function Checkout() {
         createdAt: new Date().toISOString(),
       });
 
-      if (orderRes.ok === false) {
-        setErrors((prev) => ({ ...prev, submit: orderRes.error }));
-        return;
-      }
-
       clearCart();
-
-      if (selectedPayment === 'cod') {
-        navigate(`/payment/success?orderId=${encodeURIComponent(generatedOrderId)}`, {
-          replace: true,
-        });
-        return;
-      }
-
-      const session = await createPayMongoCheckoutSession({
-        orderId: generatedOrderId,
-        paymentMethod: selectedPayment,
-        items: orderItems,
-        customerName: formData.fullName.trim(),
-        customerEmail: formData.email.trim(),
-      });
 
       if (session.mockMode) {
         navigate(session.checkoutUrl, { replace: true });
@@ -346,7 +381,7 @@ export function Checkout() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {[
                   {
                     id: 'gcash' as const,
@@ -359,6 +394,12 @@ export function Checkout() {
                     label: 'Maya',
                     subtitle: 'Pay online via PayMongo',
                     Icon: Wallet,
+                  },
+                  {
+                    id: 'qrph' as const,
+                    label: 'QR Ph',
+                    subtitle: 'Scan & pay via PayMongo',
+                    Icon: QrCode,
                   },
                   {
                     id: 'cod' as const,

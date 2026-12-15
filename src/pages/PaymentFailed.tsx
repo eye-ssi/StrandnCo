@@ -5,36 +5,48 @@ import { Navbar } from '@/components/Navbar';
 import {
   formatPaymentMethodLabel,
   getOnlineOrderById,
-  markOrderPaymentFailed,
   switchOrderToCod,
 } from '@/lib/orderService';
 import { createPayMongoCheckoutSession } from '@/lib/paymongoService';
+import { useCustomerAuth } from '@/context/CustomerAuthContext';
 
 export function PaymentFailed() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { customer } = useCustomerAuth();
 
   const orderId = searchParams.get('orderId') || '';
   const isCancelled = searchParams.get('cancelled') === '1';
   const order = getOnlineOrderById(orderId);
 
   const [retrying, setRetrying] = useState(false);
-
-  if (order && isCancelled && order.paymentStatus === 'pending') {
-    markOrderPaymentFailed(order.id, 'cancelled', 'Customer');
-  }
+  const [retryError, setRetryError] = useState('');
 
   const handleRetry = async () => {
     if (!order) return;
     setRetrying(true);
-    const method = order.paymentMethod === 'maya' ? 'maya' : 'gcash';
+    setRetryError('');
+    const method =
+      order.paymentMethod === 'maya'
+        ? 'maya'
+        : order.paymentMethod === 'qrph'
+          ? 'qrph'
+          : 'gcash';
     const session = await createPayMongoCheckoutSession({
       orderId: order.id,
+      retry: true,
       paymentMethod: method,
       items: order.items,
-      customerName: order.customerName,
-      customerEmail: '',
+      customerId: order.customerId || customer?.id || '',
+      customerName: order.customerName || customer?.name || '',
+      customerEmail: customer?.email || 'customer@strandco.ph',
     });
+
+    if (!session.ok) {
+      setRetryError(session.error || 'Unable to retry payment right now.');
+      setRetrying(false);
+      return;
+    }
 
     if (session.mockMode) {
       navigate(session.checkoutUrl);
@@ -63,9 +75,15 @@ export function PaymentFailed() {
           </h1>
           <p className="text-xs text-stone-500 mt-2">
             {isCancelled
-              ? 'Your online payment was cancelled. Your order is still saved as pending so you can try again or switch to Cash on Delivery.'
-              : 'We could not complete your online payment. You can retry payment for the same order or switch to Cash on Delivery.'}
+              ? 'Your online payment was cancelled. Your order is still saved as unpaid so you can retry or switch to Cash on Delivery.'
+              : 'We could not complete your online payment. Your order is still saved so you can retry payment or switch to Cash on Delivery.'}
           </p>
+
+          {retryError && (
+            <div className="mt-4 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3">
+              {retryError}
+            </div>
+          )}
 
           {order && (
             <div className="mt-6 bg-[#FAF7F2] p-4 rounded-xl text-left border border-[#EBE5DF] space-y-2 text-xs">

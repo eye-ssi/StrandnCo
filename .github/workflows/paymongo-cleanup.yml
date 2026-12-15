@@ -1,0 +1,21 @@
+name: PayMongo Unpaid Order Cleanup
+
+on:
+  schedule:
+    # Runs every 15 minutes (note: GitHub scheduled workflows run only on the default branch)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger PayMongo unpaid order cleanup
+        run: |
+          if [ -z "${{ secrets.APP_URL }}" ] || [ -z "${{ secrets.CRON_SECRET }}" ]; then
+            echo "APP_URL or CRON_SECRET not configured; skipping."
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/paymongo-cleanup"
