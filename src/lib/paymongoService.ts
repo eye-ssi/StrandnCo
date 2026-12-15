@@ -43,7 +43,13 @@ export async function createPayMongoCheckoutSession(
       }),
     });
 
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text().catch(() => '');
+    let data: any = {};
+    try {
+      data = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      data = {};
+    }
     if (res.ok && data?.checkoutUrl) {
       return {
         ok: true,
@@ -61,7 +67,11 @@ export async function createPayMongoCheckoutSession(
         orderId: String(input.orderId || ''),
         checkoutUrl: '',
         sessionId: '',
-        error: data?.error || 'Unable to start PayMongo checkout session.',
+        error:
+          data?.error ||
+          `PayMongo checkout error (HTTP ${res.status})${
+            rawText && !rawText.trim().startsWith('<') ? `: ${rawText.slice(0, 140)}` : '.'
+          }`,
       };
     }
   } catch {

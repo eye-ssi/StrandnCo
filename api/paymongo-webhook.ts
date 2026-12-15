@@ -1,11 +1,20 @@
 import crypto from 'crypto';
-import { getSupabaseAdmin } from './_lib/paymongoServer';
+import { createClient } from '@supabase/supabase-js';
 
 export const config = {
   api: {
     bodyParser: false,
   },
 };
+
+function getSupabaseAdmin() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 async function readRawBody(req: any): Promise<string> {
   if (typeof req.body === 'string') return req.body;
@@ -25,7 +34,6 @@ function verifyPayMongoSignature(
 ): boolean {
   if (!signatureHeader || !secret) return false;
 
-  // Format: t=<timestamp>,te=<test_signature>,li=<live_signature>
   const parts: Record<string, string> = {};
   for (const part of signatureHeader.split(',')) {
     const idx = part.indexOf('=');
@@ -84,7 +92,6 @@ export default async function handler(req: any, res: any) {
   const eventId = String(event?.data?.id || '');
   const eventType = String(event?.data?.attributes?.type || '');
 
-  // Handle ONLY checkout_session.payment.paid
   if (eventType !== 'checkout_session.payment.paid') {
     return res.status(200).json({ received: true, ignored: eventType });
   }
@@ -103,7 +110,6 @@ export default async function handler(req: any, res: any) {
     return res.status(500).json({ error: 'Supabase service role is not configured.' });
   }
 
-  // Idempotency check in paymongo_webhook_events
   if (eventId) {
     const { data: existingEvt } = await supabase
       .from('paymongo_webhook_events')
@@ -126,12 +132,10 @@ export default async function handler(req: any, res: any) {
     return res.status(200).json({ received: true, ignored: 'Order not found' });
   }
 
-  // Verify checkout id matches
   if (order.paymongo_checkout_id && order.paymongo_checkout_id !== checkoutId) {
     return res.status(200).json({ received: true, ignored: 'Checkout ID mismatch' });
   }
 
-  // Verify paid amount matches order total (centavos)
   const payments: any[] = sessionResource?.attributes?.payments || [];
   const paidPayment =
     payments.find((p) => p?.attributes?.status === 'paid') || payments[0];
@@ -151,7 +155,6 @@ export default async function handler(req: any, res: any) {
   );
   const amountPaid = paidCentavos > 0 ? paidCentavos / 100 : Number(order.total || 0);
 
-  // If already paid, acknowledge idempotently
   if (order.payment_status === 'paid') {
     if (eventId) {
       await supabase
@@ -164,7 +167,6 @@ export default async function handler(req: any, res: any) {
     return res.status(200).json({ received: true, duplicate: true });
   }
 
-  // If order was already cancelled/expired when payment arrived, flag for refund review
   const nextPaymentStatus =
     order.status === 'cancelled' ||
     order.payment_status === 'cancelled' ||

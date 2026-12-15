@@ -1,4 +1,13 @@
-import { getSupabaseAdmin } from './_lib/paymongoServer';
+import { createClient } from '@supabase/supabase-js';
+
+function getSupabaseAdmin() {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {
@@ -32,7 +41,6 @@ export default async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'orderId or customerId is required' });
   }
 
-  // Read-only status lookup: success_url is NOT proof of payment; only webhook marks paid
   const { data: order, error } = await supabase
     .from('orders')
     .select(

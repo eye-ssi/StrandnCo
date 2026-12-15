@@ -1,11 +1,146 @@
-import {
-  deductOrderStock,
-  getPayMongoAuthHeader,
-  getSupabaseAdmin,
-  OrderLineItem,
-  resolveOrderOrganization,
-  restoreOrderStock,
-} from './_lib/paymongoServer';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
+interface OrderLineItem {
+  productId: string;
+  productName: string;
+  variantId?: string;
+  variant?: string;
+  qty: number;
+  price: number;
+}
+
+function getSupabaseAdmin(): SupabaseClient | null {
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+function resolveOrderOrganization(): string {
+  return 'jacoh-hair';
+}
+
+function getPayMongoAuthHeader(secretKey: string): string {
+  return `Basic ${Buffer.from(`${secretKey}:`).toString('base64')}`;
+}
+
+async function deductOrderStock(
+  supabase: SupabaseClient,
+  items: OrderLineItem[]
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const productIds = Array.from(new Set(items.map((i) => i.productId).filter(Boolean)));
+  if (productIds.length === 0) return { ok: false, error: 'Order has no valid products.' };
+
+  const { data: products, error } = await supabase
+    .from('products')
+    .select('id, name, stock, variants')
+    .in('id', productIds);
+
+  if (error || !products) return { ok: false, error: 'Unable to verify product stock in database.' };
+  const productMap = new Map<string, any>(products.map((p) => [p.id, p]));
+
+  for (const item of items) {
+    const prod = productMap.get(item.productId);
+    if (!prod) return { ok: false, error: `Product "${item.productName}" is no longer available.` };
+    const qty = Math.max(1, Number(item.qty || 1));
+    const variants: any[] = Array.isArray(prod.variants) ? prod.variants : [];
+    if (variants.length > 0) {
+      const target =
+        variants.find((v) => item.variantId && v.id === item.variantId) ||
+        variants.find(
+          (v) =>
+            item.variant &&
+            String(v.label || '').trim().toLowerCase() === item.variant.trim().toLowerCase()
+        ) ||
+        variants[0];
+      const avail = Number(target?.stock || 0);
+      if (avail < qty) {
+        return {
+          ok: false,
+          error: `Insufficient stock for ${prod.name} (${target?.label || 'Standard'}): needs ${qty}, only ${avail} left.`,
+        };
+      }
+    } else if (Number(prod.stock || 0) < qty) {
+      return {
+        ok: false,
+        error: `Insufficient stock for ${prod.name}: needs ${qty}, only ${Number(prod.stock || 0)} left.`,
+      };
+    }
+  }
+
+  for (const item of items) {
+    const prod = productMap.get(item.productId);
+    const qty = Math.max(1, Number(item.qty || 1));
+    const variants: any[] = Array.isArray(prod.variants) ? [...prod.variants] : [];
+    let newStock = Number(prod.stock || 0);
+
+    if (variants.length > 0) {
+      const idx = variants.findIndex((v) =>
+        item.variantId
+          ? v.id === item.variantId
+          : item.variant &&
+            String(v.label || '').trim().toLowerCase() === item.variant.trim().toLowerCase()
+      );
+      const targetIdx = idx >= 0 ? idx : 0;
+      variants[targetIdx] = {
+        ...variants[targetIdx],
+        stock: Math.max(0, Number(variants[targetIdx].stock || 0) - qty),
+      };
+      newStock = variants.reduce((sum, v) => sum + Number(v.stock || 0), 0);
+    } else {
+      newStock = Math.max(0, newStock - qty);
+    }
+
+    await supabase.from('products').update({ variants, stock: newStock }).eq('id', prod.id);
+    prod.variants = variants;
+    prod.stock = newStock;
+  }
+
+  return { ok: true };
+}
+
+async function restoreOrderStock(supabase: SupabaseClient, items: OrderLineItem[]): Promise<void> {
+  const productIds = Array.from(new Set(items.map((i) => i.productId).filter(Boolean)));
+  if (productIds.length === 0) return;
+
+  const { data: products } = await supabase
+    .from('products')
+    .select('id, stock, variants')
+    .in('id', productIds);
+  if (!products) return;
+  const productMap = new Map<string, any>(products.map((p) => [p.id, p]));
+
+  for (const item of items) {
+    const prod = productMap.get(item.productId);
+    if (!prod) continue;
+    const qty = Math.max(1, Number(item.qty || 1));
+    const variants: any[] = Array.isArray(prod.variants) ? [...prod.variants] : [];
+    let newStock = Number(prod.stock || 0);
+
+    if (variants.length > 0) {
+      const idx = variants.findIndex((v) =>
+        item.variantId
+          ? v.id === item.variantId
+          : item.variant &&
+            String(v.label || '').trim().toLowerCase() === item.variant.trim().toLowerCase()
+      );
+      const targetIdx = idx >= 0 ? idx : 0;
+      variants[targetIdx] = {
+        ...variants[targetIdx],
+        stock: Number(variants[targetIdx].stock || 0) + qty,
+      };
+      newStock = variants.reduce((sum, v) => sum + Number(v.stock || 0), 0);
+    } else {
+      newStock += qty;
+    }
+
+    await supabase.from('products').update({ variants, stock: newStock }).eq('id', prod.id);
+    prod.variants = variants;
+    prod.stock = newStock;
+  }
+}
 
 function formatPaymentMethodName(method: string): string {
   const m = method.trim().toLowerCase();
@@ -47,7 +182,6 @@ export default async function handler(req: any, res: any) {
       origin,
     } = req.body || {};
 
-    // 1. Verify customer login/identity
     if (!customerId || !customerEmail || !customerName) {
       return res.status(401).json({ error: 'Customer sign-in is required before checkout.' });
     }
@@ -58,14 +192,14 @@ export default async function handler(req: any, res: any) {
         ? origin
         : `https://${req.headers?.host || 'strandnco.vercel.app'}`;
 
-    let orderId = typeof requestedOrderId === 'string' && requestedOrderId.trim()
-      ? requestedOrderId.trim()
-      : `SC-${Math.floor(100000 + Math.random() * 900000)}`;
+    const orderId =
+      typeof requestedOrderId === 'string' && requestedOrderId.trim()
+        ? requestedOrderId.trim()
+        : `SC-${Math.floor(100000 + Math.random() * 900000)}`;
     let authoritativeItems: OrderLineItem[] = [];
     let authoritativeTotal = 0;
     let createdNewOrder = false;
 
-    // 2. Retry payment on existing unpaid order OR create a new order
     if (retry && requestedOrderId) {
       const { data: existingOrder, error: fetchErr } = await supabase
         .from('orders')
@@ -82,7 +216,11 @@ export default async function handler(req: any, res: any) {
       if (existingOrder.payment_status === 'paid') {
         return res.status(400).json({ error: 'This order is already paid.' });
       }
-      if (existingOrder.status === 'cancelled' || existingOrder.payment_status === 'cancelled' || existingOrder.payment_status === 'expired') {
+      if (
+        existingOrder.status === 'cancelled' ||
+        existingOrder.payment_status === 'cancelled' ||
+        existingOrder.payment_status === 'expired'
+      ) {
         return res.status(400).json({ error: 'Cancelled or expired orders cannot be retried.' });
       }
 
@@ -93,7 +231,6 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'Order items are required.' });
       }
 
-      // Compute authoritative unit prices from public.products (never trust browser prices)
       const productIds = Array.from(
         new Set(items.map((i: any) => String(i.productId || '')).filter(Boolean))
       );
@@ -150,13 +287,11 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'Invalid order total.' });
       }
 
-      // Deduct stock first
       const stockRes = await deductOrderStock(supabase, authoritativeItems);
       if (stockRes.ok === false) {
         return res.status(400).json({ error: stockRes.error });
       }
 
-      // Create the unpaid order in public.orders
       const { error: insertErr } = await supabase.from('orders').insert({
         id: orderId,
         customer_id: customerId,
@@ -182,7 +317,6 @@ export default async function handler(req: any, res: any) {
       createdNewOrder = true;
     }
 
-    // 3. Create PayMongo Checkout Session
     const lineItems = authoritativeItems.map((item) => ({
       currency: 'PHP',
       amount: Math.round(Number(item.price) * 100),
@@ -239,7 +373,6 @@ export default async function handler(req: any, res: any) {
     const sessionId = String(json.data.id);
     const checkoutUrl = String(json.data.attributes.checkout_url);
 
-    // 4. Save checkout ID on the order
     await supabase
       .from('orders')
       .update({ paymongo_checkout_id: sessionId })
