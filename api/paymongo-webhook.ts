@@ -21,10 +21,18 @@ async function readRawBody(req: any): Promise<string> {
   if (Buffer.isBuffer(req.body)) return req.body.toString('utf8');
 
   const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  if (!req.readableEnded) {
+    for await (const chunk of req) {
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+    }
   }
-  return Buffer.concat(chunks).toString('utf8');
+  const streamed = Buffer.concat(chunks).toString('utf8');
+  if (streamed) return streamed;
+
+  if (req.body && typeof req.body === 'object') {
+    return JSON.stringify(req.body);
+  }
+  return '';
 }
 
 function verifyPayMongoSignature(
