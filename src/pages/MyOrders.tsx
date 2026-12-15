@@ -153,16 +153,21 @@ export function MyOrders() {
 
         for (const s of serverOrders) {
           const existing = localMap.get(s.id);
+          const rawStatus = String(s.status || 'pending').toLowerCase();
           const mappedOrderStatus: FulfillmentStatus =
-            s.status === 'cancelled'
+            rawStatus === 'cancelled'
               ? 'cancelled'
-              : s.status === 'delivered' || s.status === 'completed'
-                ? 'completed'
-                : s.status === 'shipped'
-                  ? 'ready_for_delivery'
-                  : s.status === 'processing'
-                    ? 'preparing'
-                    : 'pending';
+              : rawStatus === 'rejected'
+                ? 'rejected'
+                : rawStatus === 'delivered' || rawStatus === 'completed'
+                  ? 'completed'
+                  : rawStatus === 'shipped'
+                    ? 'ready_for_delivery'
+                    : rawStatus === 'processing' || rawStatus === 'packed'
+                      ? 'preparing'
+                      : rawStatus === 'accepted'
+                        ? 'accepted'
+                        : 'pending';
           const mappedPayStatus = (s.payment_status || 'unpaid') as PaymentStatus;
 
           if (existing) {

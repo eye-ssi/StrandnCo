@@ -119,6 +119,22 @@ export interface ManagedOrder {
 
 const ORDERS_KEY = 'strand_orders';
 
+function syncOrderStatusToServer(
+  orderId: string,
+  status: string,
+  courier?: string,
+  trackingNumber?: string
+): void {
+  if (typeof fetch !== 'function') return;
+  void fetch('/api/admin-order-status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId, status, courier, trackingNumber }),
+  }).catch(() => {
+    // Non-blocking fallback when offline or local dev
+  });
+}
+
 export function mapLegacyStatus(status: string): OrderStatus {
   const s = (status || '').toLowerCase();
   if (s === 'pending' || s === 'placed') return 'Placed';
@@ -491,6 +507,7 @@ export function acceptOnlineOrder(
 
   const updated = orders.map((o) => (o.id === orderId ? acceptedOrder : o));
   saveOnlineOrders(updated);
+  syncOrderStatusToServer(orderId, 'accepted', acceptedOrder.courier, acceptedOrder.trackingNumber);
   logActivity({
     module: 'Orders',
     action: `Accepted order ${orderId}`,
@@ -538,6 +555,7 @@ export function rejectOnlineOrder(
 
   const updated = orders.map((o) => (o.id === orderId ? rejectedOrder : o));
   saveOnlineOrders(updated);
+  syncOrderStatusToServer(orderId, 'rejected');
   logActivity({
     module: 'Orders',
     action: `Rejected order ${orderId}`,
@@ -709,6 +727,21 @@ export function advanceOrderStatus(
       : o
   );
   saveOnlineOrders(updated);
+  const serverStatus =
+    nextOrderStatus === 'preparing'
+      ? 'processing'
+      : nextOrderStatus === 'ready_for_delivery'
+        ? 'shipped'
+        : nextOrderStatus === 'completed'
+          ? 'delivered'
+          : nextOrderStatus;
+  const matchedUpdated = updated.find((o) => o.id === orderId);
+  syncOrderStatusToServer(
+    orderId,
+    serverStatus,
+    matchedUpdated?.courier,
+    matchedUpdated?.trackingNumber
+  );
   logActivity({
     module: 'Orders',
     action: `Updated order ${orderId} to ${nextOrderStatus}`,
@@ -795,6 +828,7 @@ export function cancelOnlineOrder(
       : o
   );
   saveOnlineOrders(updated);
+  syncOrderStatusToServer(orderId, 'cancelled');
   logActivity({
     module: 'Orders',
     action: `Cancelled order ${orderId}`,
