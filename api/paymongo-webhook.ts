@@ -1,12 +1,6 @@
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
-
 function getSupabaseAdmin() {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -14,25 +8,6 @@ function getSupabaseAdmin() {
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-}
-
-async function readRawBody(req: any): Promise<string> {
-  if (typeof req.body === 'string') return req.body;
-  if (Buffer.isBuffer(req.body)) return req.body.toString('utf8');
-
-  const chunks: Buffer[] = [];
-  if (!req.readableEnded) {
-    for await (const chunk of req) {
-      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
-    }
-  }
-  const streamed = Buffer.concat(chunks).toString('utf8');
-  if (streamed) return streamed;
-
-  if (req.body && typeof req.body === 'object') {
-    return JSON.stringify(req.body);
-  }
-  return '';
 }
 
 function verifyPayMongoSignature(
@@ -73,35 +48,34 @@ function verifyPayMongoSignature(
   });
 }
 
-export default async function handler(req: any, res: any) {
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
-  }
-
+export async function POST(request: Request) {
   const webhookSecret = process.env.PAYMONGO_WEBHOOK_SECRET;
   if (!webhookSecret || !webhookSecret.trim()) {
-    return res.status(503).json({ error: 'PayMongo webhook secret is not configured.' });
+    return Response.json(
+      { error: 'PayMongo webhook secret is not configured.' },
+      { status: 503 }
+    );
   }
 
-  const rawBody = await readRawBody(req);
-  const sigHeader = String(req.headers['paymongo-signature'] || '');
+  const rawBody = await request.text();
+  const sigHeader = String(request.headers.get('paymongo-signature') || '');
 
   if (!verifyPayMongoSignature(rawBody, sigHeader, webhookSecret)) {
-    return res.status(401).json({ error: 'Invalid PayMongo signature.' });
+    return Response.json({ error: 'Invalid PayMongo signature.' }, { status: 401 });
   }
 
   let event: any;
   try {
     event = JSON.parse(rawBody);
   } catch {
-    return res.status(400).json({ error: 'Invalid JSON payload.' });
+    return Response.json({ error: 'Invalid JSON payload.' }, { status: 400 });
   }
 
   const eventId = String(event?.data?.id || '');
   const eventType = String(event?.data?.attributes?.type || '');
 
   if (eventType !== 'checkout_session.payment.paid') {
-    return res.status(200).json({ received: true, ignored: eventType });
+    return Response.json({ received: true, ignored: eventType }, { status: 200 });
   }
 
   const sessionResource = event?.data?.attributes?.data;
@@ -110,12 +84,18 @@ export default async function handler(req: any, res: any) {
   const orderId = String(metadata.order_id || '');
 
   if (!orderId || !checkoutId) {
-    return res.status(200).json({ received: true, ignored: 'Missing order_id or checkoutId' });
+    return Response.json(
+      { received: true, ignored: 'Missing order_id or checkoutId' },
+      { status: 200 }
+    );
   }
 
   const supabase = getSupabaseAdmin();
   if (!supabase) {
-    return res.status(500).json({ error: 'Supabase service role is not configured.' });
+    return Response.json(
+      { error: 'Supabase service role is not configured.' },
+      { status: 500 }
+    );
   }
 
   if (eventId) {
@@ -126,7 +106,7 @@ export default async function handler(req: any, res: any) {
       .maybeSingle();
 
     if (existingEvt) {
-      return res.status(200).json({ received: true, duplicate: true });
+      return Response.json({ received: true, duplicate: true }, { status: 200 });
     }
   }
 
@@ -137,11 +117,11 @@ export default async function handler(req: any, res: any) {
     .maybeSingle();
 
   if (orderErr || !order) {
-    return res.status(200).json({ received: true, ignored: 'Order not found' });
+    return Response.json({ received: true, ignored: 'Order not found' }, { status: 200 });
   }
 
   if (order.paymongo_checkout_id && order.paymongo_checkout_id !== checkoutId) {
-    return res.status(200).json({ received: true, ignored: 'Checkout ID mismatch' });
+    return Response.json({ received: true, ignored: 'Checkout ID mismatch' }, { status: 200 });
   }
 
   const payments: any[] = sessionResource?.attributes?.payments || [];
@@ -155,7 +135,7 @@ export default async function handler(req: any, res: any) {
   const expectedCentavos = Math.round(Number(order.total || 0) * 100);
 
   if (paidCentavos > 0 && expectedCentavos > 0 && paidCentavos !== expectedCentavos) {
-    return res.status(200).json({ received: true, ignored: 'Amount mismatch' });
+    return Response.json({ received: true, ignored: 'Amount mismatch' }, { status: 200 });
   }
 
   const paymongoPaymentId = String(
@@ -172,7 +152,7 @@ export default async function handler(req: any, res: any) {
           { onConflict: 'event_id' }
         );
     }
-    return res.status(200).json({ received: true, duplicate: true });
+    return Response.json({ received: true, duplicate: true }, { status: 200 });
   }
 
   const nextPaymentStatus =
@@ -203,5 +183,8 @@ export default async function handler(req: any, res: any) {
       );
   }
 
-  return res.status(200).json({ received: true, paymentStatus: nextPaymentStatus });
+  return Response.json(
+    { received: true, paymentStatus: nextPaymentStatus },
+    { status: 200 }
+  );
 }
