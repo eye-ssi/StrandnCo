@@ -26,7 +26,7 @@ function getPayMongoAuthHeader(secretKey: string): string {
   return `Basic ${Buffer.from(`${secretKey}:`).toString('base64')}`;
 }
 
-async function deductOrderStock(
+async function checkOrderStock(
   supabase: SupabaseClient,
   items: OrderLineItem[]
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -70,76 +70,7 @@ async function deductOrderStock(
     }
   }
 
-  for (const item of items) {
-    const prod = productMap.get(item.productId);
-    const qty = Math.max(1, Number(item.qty || 1));
-    const variants: any[] = Array.isArray(prod.variants) ? [...prod.variants] : [];
-    let newStock = Number(prod.stock || 0);
-
-    if (variants.length > 0) {
-      const idx = variants.findIndex((v) =>
-        item.variantId
-          ? v.id === item.variantId
-          : item.variant &&
-            String(v.label || '').trim().toLowerCase() === item.variant.trim().toLowerCase()
-      );
-      const targetIdx = idx >= 0 ? idx : 0;
-      variants[targetIdx] = {
-        ...variants[targetIdx],
-        stock: Math.max(0, Number(variants[targetIdx].stock || 0) - qty),
-      };
-      newStock = variants.reduce((sum, v) => sum + Number(v.stock || 0), 0);
-    } else {
-      newStock = Math.max(0, newStock - qty);
-    }
-
-    await supabase.from('products').update({ variants, stock: newStock }).eq('id', prod.id);
-    prod.variants = variants;
-    prod.stock = newStock;
-  }
-
   return { ok: true };
-}
-
-async function restoreOrderStock(supabase: SupabaseClient, items: OrderLineItem[]): Promise<void> {
-  const productIds = Array.from(new Set(items.map((i) => i.productId).filter(Boolean)));
-  if (productIds.length === 0) return;
-
-  const { data: products } = await supabase
-    .from('products')
-    .select('id, stock, variants')
-    .in('id', productIds);
-  if (!products) return;
-  const productMap = new Map<string, any>(products.map((p) => [p.id, p]));
-
-  for (const item of items) {
-    const prod = productMap.get(item.productId);
-    if (!prod) continue;
-    const qty = Math.max(1, Number(item.qty || 1));
-    const variants: any[] = Array.isArray(prod.variants) ? [...prod.variants] : [];
-    let newStock = Number(prod.stock || 0);
-
-    if (variants.length > 0) {
-      const idx = variants.findIndex((v) =>
-        item.variantId
-          ? v.id === item.variantId
-          : item.variant &&
-            String(v.label || '').trim().toLowerCase() === item.variant.trim().toLowerCase()
-      );
-      const targetIdx = idx >= 0 ? idx : 0;
-      variants[targetIdx] = {
-        ...variants[targetIdx],
-        stock: Number(variants[targetIdx].stock || 0) + qty,
-      };
-      newStock = variants.reduce((sum, v) => sum + Number(v.stock || 0), 0);
-    } else {
-      newStock += qty;
-    }
-
-    await supabase.from('products').update({ variants, stock: newStock }).eq('id', prod.id);
-    prod.variants = variants;
-    prod.stock = newStock;
-  }
 }
 
 function formatPaymentMethodName(method: string): string {
@@ -290,7 +221,8 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: 'Invalid order total.' });
       }
 
-      const stockRes = await deductOrderStock(supabase, authoritativeItems);
+      // Check stock availability only (stock is deducted when Admin/Staff accepts the order)
+      const stockRes = await checkOrderStock(supabase, authoritativeItems);
       if (stockRes.ok === false) {
         return res.status(400).json({ error: stockRes.error });
       }
@@ -330,7 +262,6 @@ export default async function handler(req: any, res: any) {
           });
 
           if (custErr) {
-            await restoreOrderStock(supabase, authoritativeItems);
             return res.status(500).json({ error: `Could not sync customer: ${custErr.message}` });
           }
         }
@@ -354,7 +285,6 @@ export default async function handler(req: any, res: any) {
       });
 
       if (insertErr) {
-        await restoreOrderStock(supabase, authoritativeItems);
         return res.status(500).json({ error: `Could not create order: ${insertErr.message}` });
       }
 
@@ -409,7 +339,6 @@ export default async function handler(req: any, res: any) {
           .from('orders')
           .update({ status: 'cancelled', payment_status: 'cancelled' })
           .eq('id', orderId);
-        await restoreOrderStock(supabase, authoritativeItems);
       }
       return res.status(502).json({ error: errMsg });
     }

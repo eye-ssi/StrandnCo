@@ -153,7 +153,8 @@ export default async function handler(req: any, res: any) {
     return res.status(500).json({ error: updateErr.message });
   }
 
-  if (updatedRows && updatedRows.length > 0) {
+  // Only restore stock if the order had already been accepted (pending orders never deducted stock)
+  if (updatedRows && updatedRows.length > 0 && order.status !== 'pending') {
     await restoreOrderStock(supabase, Array.isArray(order.items) ? order.items : []);
   }
 

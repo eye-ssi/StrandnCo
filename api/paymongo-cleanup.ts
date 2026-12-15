@@ -142,7 +142,9 @@ export default async function handler(req: any, res: any) {
         .select('id');
 
       if (updated && updated.length > 0) {
-        await restoreOrderStock(supabase, Array.isArray(order.items) ? order.items : []);
+        if (order.status !== 'pending') {
+          await restoreOrderStock(supabase, Array.isArray(order.items) ? order.items : []);
+        }
         expiredCount += 1;
       }
     } catch {
