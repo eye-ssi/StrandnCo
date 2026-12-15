@@ -171,15 +171,21 @@ export function MyOrders() {
           const mappedPayStatus = (s.payment_status || 'unpaid') as PaymentStatus;
 
           if (existing) {
+            const effectiveOrderStatus: FulfillmentStatus =
+              rawStatus === 'processing' && existing.orderStatus === 'accepted'
+                ? 'accepted'
+                : rawStatus === 'cancelled' && existing.orderStatus === 'rejected'
+                  ? 'rejected'
+                  : mappedOrderStatus;
             if (
               existing.paymentStatus !== mappedPayStatus ||
-              existing.orderStatus !== mappedOrderStatus ||
+              existing.orderStatus !== effectiveOrderStatus ||
               existing.paymentReference !== (s.paymongo_payment_id || existing.paymentReference)
             ) {
               localMap.set(s.id, {
                 ...existing,
                 paymentStatus: mappedPayStatus,
-                orderStatus: mappedOrderStatus,
+                orderStatus: effectiveOrderStatus,
                 paymentReference: s.paymongo_payment_id || existing.paymentReference,
                 paidAt: s.paid_at || existing.paidAt,
                 amountPaid: s.amount_paid ?? existing.amountPaid,

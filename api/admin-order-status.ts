@@ -39,7 +39,12 @@ export default async function handler(req: any, res: any) {
     return res.status(400).json({ error: 'Valid orderId and status are required.' });
   }
 
-  const updatePayload: Record<string, any> = { status: nextStatus };
+  let dbStatus = nextStatus;
+  if (dbStatus === 'accepted') dbStatus = 'processing';
+  if (dbStatus === 'rejected') dbStatus = 'cancelled';
+  if (dbStatus === 'completed') dbStatus = 'delivered';
+
+  const updatePayload: Record<string, any> = { status: dbStatus };
   if (typeof courier === 'string') updatePayload.courier = courier;
   if (typeof trackingNumber === 'string') updatePayload.tracking_number = trackingNumber;
 
@@ -48,5 +53,5 @@ export default async function handler(req: any, res: any) {
     return res.status(500).json({ error: error.message });
   }
 
-  return res.status(200).json({ ok: true, orderId: id, status: nextStatus });
+  return res.status(200).json({ ok: true, orderId: id, status: dbStatus });
 }

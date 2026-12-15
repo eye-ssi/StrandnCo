@@ -507,7 +507,7 @@ export function acceptOnlineOrder(
 
   const updated = orders.map((o) => (o.id === orderId ? acceptedOrder : o));
   saveOnlineOrders(updated);
-  syncOrderStatusToServer(orderId, 'accepted', acceptedOrder.courier, acceptedOrder.trackingNumber);
+  syncOrderStatusToServer(orderId, 'processing', acceptedOrder.courier, acceptedOrder.trackingNumber);
   logActivity({
     module: 'Orders',
     action: `Accepted order ${orderId}`,
@@ -555,7 +555,7 @@ export function rejectOnlineOrder(
 
   const updated = orders.map((o) => (o.id === orderId ? rejectedOrder : o));
   saveOnlineOrders(updated);
-  syncOrderStatusToServer(orderId, 'rejected');
+  syncOrderStatusToServer(orderId, 'cancelled');
   logActivity({
     module: 'Orders',
     action: `Rejected order ${orderId}`,
