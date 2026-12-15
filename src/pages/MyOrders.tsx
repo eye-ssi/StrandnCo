@@ -138,7 +138,9 @@ export function MyOrders() {
     const syncFromServer = async () => {
       try {
         const res = await fetch(
-          `/api/paymongo-verify?customerId=${encodeURIComponent(customer.id)}`
+          `/api/paymongo-verify?customerId=${encodeURIComponent(
+            customer.id
+          )}&customerEmail=${encodeURIComponent(customer.email || '')}`
         );
         if (!res.ok) return;
         const json = await res.json();

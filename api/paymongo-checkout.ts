@@ -295,31 +295,50 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({ error: stockRes.error });
       }
 
-      // Ensure customer exists in public.customers so orders_customer_id_fkey passes
-      const { error: custErr } = await supabase.from('customers').upsert(
-        {
-          id: String(customerId),
-          name: String(customerName).trim(),
-          email: String(customerEmail).trim().toLowerCase(),
-          phone: String(customerPhone || ''),
-          address: String(deliveryAddress || ''),
-          city: String(city || ''),
-          postal_code: String(postalCode || ''),
-          total_orders: 0,
-          total_spent: 0,
-          created_at: new Date().toISOString(),
-        },
-        { onConflict: 'id', ignoreDuplicates: true }
-      );
+      const normalizedEmail = String(customerEmail).trim().toLowerCase();
+      let effectiveCustomerId = String(customerId);
 
-      if (custErr) {
-        await restoreOrderStock(supabase, authoritativeItems);
-        return res.status(500).json({ error: `Could not sync customer: ${custErr.message}` });
+      // Check if customer already exists by id OR email so we never hit customers_email_key
+      const { data: existingById } = await supabase
+        .from('customers')
+        .select('id')
+        .eq('id', effectiveCustomerId)
+        .maybeSingle();
+
+      if (!existingById) {
+        const { data: existingByEmail } = await supabase
+          .from('customers')
+          .select('id')
+          .ilike('email', normalizedEmail)
+          .limit(1)
+          .maybeSingle();
+
+        if (existingByEmail?.id) {
+          effectiveCustomerId = existingByEmail.id;
+        } else {
+          const { error: custErr } = await supabase.from('customers').insert({
+            id: effectiveCustomerId,
+            name: String(customerName).trim(),
+            email: normalizedEmail,
+            phone: String(customerPhone || ''),
+            address: String(deliveryAddress || ''),
+            city: String(city || ''),
+            postal_code: String(postalCode || ''),
+            total_orders: 0,
+            total_spent: 0,
+            created_at: new Date().toISOString(),
+          });
+
+          if (custErr) {
+            await restoreOrderStock(supabase, authoritativeItems);
+            return res.status(500).json({ error: `Could not sync customer: ${custErr.message}` });
+          }
+        }
       }
 
       const { error: insertErr } = await supabase.from('orders').insert({
         id: orderId,
-        customer_id: customerId,
+        customer_id: effectiveCustomerId,
         customer_name: String(customerName).trim(),
         items: authoritativeItems,
         subtotal: authoritativeTotal,

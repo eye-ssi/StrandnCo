@@ -20,13 +20,27 @@ export default async function handler(req: any, res: any) {
   }
 
   const customerId = String(req.query?.customerId || '').trim();
+  const customerEmail = String(req.query?.customerEmail || '').trim().toLowerCase();
   if (customerId) {
+    const customerIds = [customerId];
+    if (customerEmail) {
+      const { data: emailCust } = await supabase
+        .from('customers')
+        .select('id')
+        .ilike('email', customerEmail)
+        .limit(1)
+        .maybeSingle();
+      if (emailCust?.id && !customerIds.includes(emailCust.id)) {
+        customerIds.push(emailCust.id);
+      }
+    }
+
     const { data: orders, error } = await supabase
       .from('orders')
       .select(
         'id, customer_id, customer_name, items, subtotal, total, status, payment_method, payment_status, paymongo_checkout_id, paymongo_payment_id, paid_at, amount_paid, delivery_address, courier, tracking_number, created_at'
       )
-      .eq('customer_id', customerId)
+      .in('customer_id', customerIds)
       .order('created_at', { ascending: false })
       .limit(50);
 
