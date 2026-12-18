@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" width="960" height="240" fill="none">
+  <g transform="translate(48, 24) scale(1.3333333)">
+
+  <g transform="translate(0.5, 0.25)">
+    <path d="M 19 24 L 33.5 38.5 L 33.5 82.5 A 38 38 0 0 0 109.5 82.5 L 109.5 38.5 L 124 24 L 124 82.5 A 52.5 52.5 0 0 1 19 82.5 Z" fill="#FFFFFF"/>
+    <polygon points="49,38 78.5,8.5 78.5,44.5 49,74" fill="#FFFFFF"/>
+    <polygon points="64,74 94,44 94,80 64,110" fill="#FFFFFF"/>
+  </g>
+
+  </g>
+  <text
+    x="276"
+    y="126"
+    fill="#FFFFFF"
+    font-family="Georgia, 'Times New Roman', serif"
+    font-size="92"
+    font-weight="700"
+    letter-spacing="-1.5"
+  >Strand &amp; Co.</text>
+  <text
+    x="280"
+    y="176"
+    fill="#FFFFFF"
+    fill-opacity="0.85"
+    font-family="'Segoe UI', Arial, Helvetica, sans-serif"
+    font-size="24"
+    font-weight="600"
+    letter-spacing="7.5"
+  >A JACOH CORP COMPANY</text>
+</svg>
