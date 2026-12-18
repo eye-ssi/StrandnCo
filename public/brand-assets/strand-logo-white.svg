@@ -1,16 +1,50 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 240" width="960" height="240" fill="none">
-  <g transform="translate(48, 24) scale(1.3333333)">
+  <g transform="translate(44, 24) scale(1.3333333)">
 
-  <g transform="translate(0.5, 0.25)">
-    <path d="M 19 24 L 33.5 38.5 L 33.5 82.5 A 38 38 0 0 0 109.5 82.5 L 109.5 38.5 L 124 24 L 124 82.5 A 52.5 52.5 0 0 1 19 82.5 Z" fill="#FFFFFF"/>
-    <polygon points="49,38 78.5,8.5 78.5,44.5 49,74" fill="#FFFFFF"/>
-    <polygon points="64,74 94,44 94,80 64,110" fill="#FFFFFF"/>
+  <g>
+    <!-- Upper-left flowing strand (Burgundy) -->
+    <path d="
+      M 106 24
+      C 84 12, 44 14, 30 38
+      C 18 58, 34 78, 64 84
+      C 76 86, 86 89, 92 94
+      C 80 76, 56 68, 48 56
+      C 40 44, 52 29, 76 28
+      C 88 27, 98 28, 106 24
+      Z
+    " fill="#FFFFFF" />
+
+    <!-- Lower-right flowing strand (Terracotta) -->
+    <path d="
+      M 38 120
+      C 60 132, 100 130, 114 106
+      C 126 86, 110 66, 80 60
+      C 68 58, 58 55, 52 50
+      C 64 68, 88 76, 96 88
+      C 104 100, 92 115, 68 116
+      C 56 117, 46 116, 38 120
+      Z
+    " fill="#FFFFFF" />
+
+    <!-- Subtle top & bottom fine strand accents for hair-movement elegance -->
+    <path d="
+      M 114 34
+      C 102 28, 86 30, 74 37
+      C 88 35, 102 36, 114 34
+      Z
+    " fill="#FFFFFF" />
+    <path d="
+      M 30 110
+      C 42 116, 58 114, 70 107
+      C 56 109, 42 108, 30 110
+      Z
+    " fill="#FFFFFF" />
   </g>
 
   </g>
   <text
-    x="276"
+    x="274"
     y="126"
     fill="#FFFFFF"
     font-family="Georgia, 'Times New Roman', serif"
@@ -19,7 +53,7 @@
     letter-spacing="-1.5"
   >Strand &amp; Co.</text>
   <text
-    x="280"
+    x="278"
     y="176"
     fill="#FFFFFF"
     fill-opacity="0.85"

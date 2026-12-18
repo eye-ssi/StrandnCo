@@ -8,7 +8,7 @@ interface JacohLogoProps {
 export function JacohTulipIcon({ size = 32, className = '' }: { size?: number; className?: string }) {
   return (
     <img
-      src="/jacoh-icon.png"
+      src="/brand-assets/strand-emblem.svg"
       alt="Strand & Co."
       style={{ width: size, height: size }}
       className={`object-contain flex-shrink-0 ${className}`}
@@ -27,7 +27,7 @@ export function JacohLogo({
   return (
     <div className={`flex items-center gap-3 ${className}`}>
       <img
-        src="/jacoh-icon.png"
+        src={isWhite ? '/brand-assets/strand-emblem-white.svg' : '/brand-assets/strand-emblem.svg'}
         alt="Strand & Co."
         style={{ height: size, width: 'auto' }}
         className="object-contain flex-shrink-0"
