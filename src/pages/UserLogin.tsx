@@ -27,7 +27,11 @@ export default function UserLogin() {
   const [loading, setLoading] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
 
-  const { login: customerLogin, logout: customerLogout } = useCustomerAuth();
+  const {
+    login: customerLogin,
+    loginFromRemoteProfile,
+    logout: customerLogout,
+  } = useCustomerAuth();
   const { login: adminLogin, logout: adminLogout } = useAuth();
   const navigate = useNavigate();
 
@@ -73,6 +77,35 @@ export default function UserLogin() {
           isPortalUser = adminLogin(normalizedEmail, password, true);
           if (!isPortalUser) {
             isCustomer = customerLogin(normalizedEmail, password, true);
+            if (!isCustomer) {
+              // Customer exists on server (e.g. different device/browser) — hydrate local session
+              let remoteProfile: { id?: string; name?: string; email: string; phone?: string } = {
+                email: normalizedEmail,
+              };
+              try {
+                const syncRes = await fetch('/api/customer-sync');
+                if (syncRes.ok) {
+                  const syncJson = await syncRes.json();
+                  const found = Array.isArray(syncJson?.customers)
+                    ? syncJson.customers.find(
+                        (c: any) => String(c?.email || '').trim().toLowerCase() === normalizedEmail
+                      )
+                    : null;
+                  if (found) {
+                    remoteProfile = {
+                      id: found.id,
+                      name: found.name,
+                      email: normalizedEmail,
+                      phone: found.phone,
+                    };
+                  }
+                }
+              } catch {
+                // Fall back to minimal email profile
+              }
+              loginFromRemoteProfile(remoteProfile, password);
+              isCustomer = true;
+            }
           }
         }
       } else {

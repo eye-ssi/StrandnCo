@@ -13,6 +13,10 @@ export type CustomerUser = {
 type CustomerAuthContextType = {
   customer: CustomerUser | null;
   login: (email: string, password: string, bypassPasswordCheck?: boolean) => boolean;
+  loginFromRemoteProfile: (
+    profile: { id?: string; name?: string; email: string; phone?: string },
+    password?: string
+  ) => CustomerUser;
   logout: () => void;
   register: (name: string, email: string, password: string, phone: string) => boolean;
   isAuthenticated: boolean;
@@ -80,6 +84,13 @@ const loadCurrentCustomer = (): CustomerUser | null => {
 export const CustomerAuthContext = createContext<CustomerAuthContextType>({
   customer: null,
   login: () => false,
+  loginFromRemoteProfile: (p) => ({
+    id: p.id || '',
+    name: p.name || '',
+    email: p.email,
+    phone: p.phone || '',
+    password: '',
+  }),
   logout: () => {},
   register: () => false,
   isAuthenticated: false,
@@ -115,6 +126,30 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setCustomer(found);
     localStorage.setItem(CURRENT_KEY, JSON.stringify(found));
     return true;
+  };
+
+  const loginFromRemoteProfile = (
+    profile: { id?: string; name?: string; email: string; phone?: string },
+    password = ''
+  ): CustomerUser => {
+    const normalizedEmail = profile.email.trim().toLowerCase();
+    const existing = customers.find((c) => c.email === normalizedEmail);
+    const resolved: CustomerUser = {
+      id: existing?.id || profile.id || generateId(),
+      name: profile.name?.trim() || existing?.name || normalizedEmail.split('@')[0],
+      email: normalizedEmail,
+      phone: profile.phone?.trim() || existing?.phone || '',
+      password: password || existing?.password || '',
+    };
+
+    const updated = existing
+      ? customers.map((c) => (c.email === normalizedEmail ? resolved : c))
+      : [...customers, resolved];
+    setCustomers(updated);
+    saveCustomers(updated);
+    setCustomer(resolved);
+    localStorage.setItem(CURRENT_KEY, JSON.stringify(resolved));
+    return resolved;
   };
 
   const logout = (): void => {
@@ -172,6 +207,7 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
       value={{
         customer,
         login,
+        loginFromRemoteProfile,
         logout,
         register,
         isAuthenticated: customer !== null,
