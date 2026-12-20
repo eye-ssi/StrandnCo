@@ -11,6 +11,7 @@ import {
   restoreBatchesForOrder,
 } from './batchService';
 import { addStockLog, getStockLogs } from './stockLogService';
+import { supabase, isSupabaseConfigured } from './supabase';
 
 export type OrderStatus = 'Placed' | 'Packed' | 'Shipped' | 'Delivered' | 'Cancelled' | 'Refunded';
 export type FulfillmentStatus =
@@ -960,5 +961,136 @@ export function decideOnlineRefund(
   });
 
   return { ok: true, refunds: updatedRefunds, orders: updatedOrders };
+}
+
+let ordersSyncInFlight: Promise<ManagedOrder[]> | null = null;
+
+export async function syncOrdersFromSupabase(): Promise<ManagedOrder[]> {
+  if (ordersSyncInFlight) return ordersSyncInFlight;
+
+  ordersSyncInFlight = (async () => {
+    try {
+      let remoteRows: any[] = [];
+      if (typeof fetch === 'function') {
+        const res = await fetch('/api/orders-sync');
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json?.orders)) {
+            remoteRows = json.orders;
+          }
+        }
+      }
+
+      if (remoteRows.length === 0 && isSupabaseConfigured && supabase) {
+        const { data } = await supabase
+          .from('orders')
+          .select(
+            'id, customer_id, customer_name, items, subtotal, total, status, payment_method, payment_status, gcash_ref, delivery_address, courier, tracking_number, paymongo_checkout_id, amount_paid, paid_at, created_at'
+          )
+          .order('created_at', { ascending: false })
+          .limit(250);
+        if (Array.isArray(data)) {
+          remoteRows = data;
+        }
+      }
+
+      if (remoteRows.length > 0) {
+        const existingList = getOnlineOrders();
+        const byId = new Map(existingList.map((o) => [o.id, o]));
+        let changed = false;
+
+        for (const s of remoteRows) {
+          if (!s?.id) continue;
+          const existing = byId.get(s.id);
+          const rawStatus = String(s.status || 'pending').toLowerCase();
+          const mappedOrderStatus: FulfillmentStatus =
+            rawStatus === 'cancelled'
+              ? existing?.orderStatus === 'rejected'
+                ? 'rejected'
+                : 'cancelled'
+              : rawStatus === 'rejected'
+                ? 'rejected'
+                : rawStatus === 'delivered' || rawStatus === 'completed'
+                  ? 'completed'
+                  : rawStatus === 'shipped'
+                    ? 'ready_for_delivery'
+                    : rawStatus === 'processing' || rawStatus === 'packed'
+                      ? existing?.orderStatus === 'accepted'
+                        ? 'accepted'
+                        : 'preparing'
+                      : rawStatus === 'accepted'
+                        ? 'accepted'
+                        : 'pending';
+          const mappedStatus = mapLegacyStatus(rawStatus);
+          const mappedPayStatus = (s.payment_status || 'unpaid') as PaymentStatus;
+
+          if (existing) {
+            if (
+              existing.paymentStatus !== mappedPayStatus ||
+              existing.orderStatus !== mappedOrderStatus ||
+              existing.status !== mappedStatus ||
+              (s.tracking_number && existing.trackingNumber !== s.tracking_number)
+            ) {
+              byId.set(
+                s.id,
+                normalizeOrder({
+                  ...existing,
+                  status: mappedStatus,
+                  orderStatus: mappedOrderStatus,
+                  paymentStatus: mappedPayStatus,
+                  paymentReference: s.paymongo_checkout_id || existing.paymentReference,
+                  amountPaid: s.amount_paid ?? existing.amountPaid,
+                  paidAt: s.paid_at || existing.paidAt,
+                  courier: s.courier || existing.courier,
+                  trackingNumber: s.tracking_number || existing.trackingNumber,
+                })
+              );
+              changed = true;
+            }
+          } else {
+            byId.set(
+              s.id,
+              normalizeOrder({
+                id: s.id,
+                customerId: s.customer_id || `cust-${s.id}`,
+                customerName: s.customer_name || 'Customer',
+                items: Array.isArray(s.items) ? s.items : [],
+                subtotal: Number(s.subtotal ?? s.total ?? 0),
+                total: Number(s.total ?? s.subtotal ?? 0),
+                status: mappedStatus,
+                orderStatus: mappedOrderStatus,
+                paymentMethod: normalizePaymentMethod(s.payment_method),
+                paymentStatus: mappedPayStatus,
+                paymentReference: s.paymongo_checkout_id || null,
+                amountPaid: s.amount_paid ?? null,
+                paidAt: s.paid_at || null,
+                orderType: 'online',
+                gcashRef: s.gcash_ref || '',
+                deliveryAddress: s.delivery_address || '',
+                courier: s.courier || 'J&T Express',
+                trackingNumber: s.tracking_number || '',
+                createdAt: s.created_at || new Date().toISOString(),
+              })
+            );
+            changed = true;
+          }
+        }
+
+        if (changed) {
+          const merged = Array.from(byId.values()).sort(
+            (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+          );
+          saveOnlineOrders(merged);
+        }
+      }
+    } catch {
+      // Keep local fallback when offline
+    } finally {
+      ordersSyncInFlight = null;
+    }
+    return getOnlineOrders();
+  })();
+
+  return ordersSyncInFlight;
 }
 

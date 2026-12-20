@@ -92,6 +92,34 @@ export function Checkout() {
           return;
         }
 
+        // Persist COD order in Supabase so Owner/Admin Incoming Orders sees it across devices
+        if (typeof fetch === 'function') {
+          try {
+            await fetch('/api/orders-sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                orderId: generatedOrderId,
+                customerId: customer?.id || orderRes.order.customerId,
+                customerName: formData.fullName.trim(),
+                customerEmail: formData.email.trim(),
+                customerPhone: formData.phone.trim(),
+                items: orderItems,
+                subtotal: totalPrice,
+                total: totalPrice,
+                deliveryAddress: fullAddress,
+                city: formData.city,
+                postalCode: formData.postalCode,
+                courier: 'J&T Express',
+                paymentMethod: 'Cash on Delivery',
+                paymentStatus: 'pending',
+              }),
+            });
+          } catch {
+            // Non-blocking fallback
+          }
+        }
+
         clearCart();
         navigate(`/payment/success?orderId=${encodeURIComponent(generatedOrderId)}`, {
           replace: true,

@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import AdminLayout from '@/components/admin/AdminLayout';
 import {
   addWalkInCustomer,
@@ -7,10 +7,26 @@ import {
   getCustomerPurchaseHistory,
   getCustomers,
   ManagedCustomer,
+  syncCustomersFromSupabase,
 } from '@/lib/customerService';
 
 export function CustomerManagement() {
   const [customers, setCustomers] = useState<ManagedCustomer[]>(() => getCustomers());
+
+  useEffect(() => {
+    let active = true;
+    const pull = () => {
+      void syncCustomersFromSupabase().then((list) => {
+        if (active) setCustomers(list);
+      });
+    };
+    pull();
+    const timer = setInterval(pull, 10000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, []);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | CustomerStatus>('All');
   const [typeFilter, setTypeFilter] = useState<'All' | CustomerType>('All');

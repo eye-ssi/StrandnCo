@@ -20,7 +20,7 @@ import {
 import { JacohTulipIcon } from '@/components/JacohLogo';
 import { useAuth } from '@/context/AuthContext';
 import { fetchAlertSummaryFromSupabase, getAlertSummary } from '@/lib/alertsService';
-import { getOnlineOrders } from '@/lib/orderService';
+import { getOnlineOrders, syncOrdersFromSupabase } from '@/lib/orderService';
 
 interface NavItem {
   label: string;
@@ -70,9 +70,9 @@ export function AdminSidebar({ mobileOpen = false, onClose }: AdminSidebarProps)
   useEffect(() => {
     const refresh = () => {
       void fetchAlertSummaryFromSupabase().then((s) => setLowStockCount(s.totalAlertCount));
-      setPendingOrdersCount(
-        getOnlineOrders().filter((o) => o.orderStatus === 'pending').length
-      );
+      void syncOrdersFromSupabase().then((list) => {
+        setPendingOrdersCount(list.filter((o) => o.orderStatus === 'pending').length);
+      });
     };
     refresh();
     const interval = setInterval(refresh, 5000);

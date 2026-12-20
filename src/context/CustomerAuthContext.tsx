@@ -148,6 +148,22 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
 
     setCustomer(newCustomer);
     localStorage.setItem(CURRENT_KEY, JSON.stringify(newCustomer));
+
+    // Sync newly registered customer to Supabase so owner/admin Customers view sees it across devices
+    if (typeof fetch === 'function') {
+      void fetch('/api/customer-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: newCustomer.id,
+          name: newCustomer.name,
+          email: newCustomer.email,
+          phone: newCustomer.phone,
+        }),
+      }).catch(() => {
+        // Non-blocking fallback
+      });
+    }
     return true;
   };
 

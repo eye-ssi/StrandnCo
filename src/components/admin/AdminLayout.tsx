@@ -4,7 +4,7 @@ import { Bell, AlertTriangle, AlertCircle, Menu } from 'lucide-react';
 import { AdminSidebar } from './AdminSidebar';
 import { useAuth } from '@/context/AuthContext';
 import { getProducts } from '@/lib/productService';
-import { getOnlineOrders } from '@/lib/orderService';
+import { getOnlineOrders, syncOrdersFromSupabase } from '@/lib/orderService';
 import { getCustomers } from '@/lib/customerService';
 import { checkAndRunScheduledSync } from '@/lib/dailySyncService';
 import {
@@ -34,18 +34,26 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     checkAndRunScheduledSync();
-    void Promise.all([fetchBellNotificationsFromSupabase(), fetchAlertSummaryFromSupabase()]).then(
-      () => setLiveTick((t) => t + 1)
-    );
-    const timer = setInterval(checkAndRunScheduledSync, 60000);
-    const poll = setInterval(() => {
+    void Promise.all([
+      fetchBellNotificationsFromSupabase(),
+      fetchAlertSummaryFromSupabase(),
+      syncOrdersFromSupabase(),
+    ]).then(() => {
       const pendingCount = getOnlineOrders().filter((o) => o.orderStatus === 'pending').length;
-      if (pendingCount > prevPendingRef.current) {
-        setNewOrderToast(`New customer order received (${pendingCount} pending)`);
-        setTimeout(() => setNewOrderToast(''), 5000);
-      }
       prevPendingRef.current = pendingCount;
       setLiveTick((t) => t + 1);
+    });
+    const timer = setInterval(checkAndRunScheduledSync, 60000);
+    const poll = setInterval(() => {
+      void syncOrdersFromSupabase().then((list) => {
+        const pendingCount = list.filter((o) => o.orderStatus === 'pending').length;
+        if (pendingCount > prevPendingRef.current) {
+          setNewOrderToast(`New customer order received (${pendingCount} pending)`);
+          setTimeout(() => setNewOrderToast(''), 5000);
+        }
+        prevPendingRef.current = pendingCount;
+        setLiveTick((t) => t + 1);
+      });
     }, 5000);
     const onStorage = () => setLiveTick((t) => t + 1);
     window.addEventListener('storage', onStorage);

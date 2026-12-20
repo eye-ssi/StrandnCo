@@ -1,5 +1,6 @@
 import { mockCustomers, mockOrders } from './mockData';
 import { logActivity } from './activityService';
+import { supabase, isSupabaseConfigured } from './supabase';
 
 export type CustomerType = 'Registered' | 'Walk-in';
 export type CustomerStatus = 'Active' | 'Inactive';
@@ -225,4 +226,67 @@ export function getCustomerPurchaseHistory(customer: ManagedCustomer): PurchaseH
   ];
 
   return history.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+}
+
+export async function syncCustomersFromSupabase(): Promise<ManagedCustomer[]> {
+  try {
+    let remoteRows: any[] = [];
+    if (typeof fetch === 'function') {
+      const res = await fetch('/api/customer-sync');
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.customers)) {
+          remoteRows = json.customers;
+        }
+      }
+    }
+
+    if (remoteRows.length === 0 && isSupabaseConfigured && supabase) {
+      const { data } = await supabase
+        .from('customers')
+        .select('id, name, email, phone, address, city, postal_code, created_at')
+        .order('created_at', { ascending: false })
+        .limit(500);
+      if (Array.isArray(data)) {
+        remoteRows = data;
+      }
+    }
+
+    if (remoteRows.length > 0) {
+      let existingLocal: any[] = [];
+      try {
+        const raw = localStorage.getItem(REGISTERED_KEY);
+        existingLocal = raw ? JSON.parse(raw) : [];
+      } catch {
+        existingLocal = [];
+      }
+
+      const byEmail = new Map<string, any>();
+      for (const c of existingLocal) {
+        const key = String(c.email || c.id || '').trim().toLowerCase();
+        if (key) byEmail.set(key, c);
+      }
+
+      for (const r of remoteRows) {
+        const key = String(r.email || r.id || '').trim().toLowerCase();
+        if (!key) continue;
+        const prev = byEmail.get(key) || {};
+        byEmail.set(key, {
+          ...prev,
+          id: r.id || prev.id,
+          name: r.name || prev.name || '',
+          email: r.email || prev.email || '',
+          phone: r.phone || prev.phone || '',
+          address: r.address || prev.address || '',
+          city: r.city || prev.city || '',
+          postalCode: r.postal_code || prev.postalCode || '',
+        });
+      }
+
+      localStorage.setItem(REGISTERED_KEY, JSON.stringify(Array.from(byEmail.values())));
+    }
+  } catch {
+    // Keep local fallback when offline
+  }
+  return getCustomers();
 }
