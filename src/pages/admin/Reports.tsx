@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import AdminLayout from '@/components/admin/AdminLayout';
 import {
   BreakdownType,
@@ -6,6 +6,7 @@ import {
   downloadCsv,
   getPeriodDateRange,
 } from '@/lib/analyticsService';
+import { fetchAllOrdersForAnalytics, getOnlineOrders, ManagedOrder } from '@/lib/orderService';
 import { getProducts } from '@/lib/productService';
 import { getStoreSettings } from '@/lib/storeSettings';
 import { getStockStatus } from '@/lib/inventoryService';
@@ -31,14 +32,25 @@ export function Reports() {
   const [breakdownBy, setBreakdownBy] = useState<BreakdownType>('Date');
   const [exportMsg, setExportMsg] = useState('');
   const [activeTab, setActiveTab] = useState<'summary' | 'olap'>('summary');
+  const [allOrders, setAllOrders] = useState<ManagedOrder[]>(() => getOnlineOrders());
+
+  useEffect(() => {
+    let active = true;
+    void fetchAllOrdersForAnalytics().then((list) => {
+      if (active) setAllOrders(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const analytics = useMemo(
-    () => computeSalesAnalytics(fromDate, toDate, breakdownBy),
-    [fromDate, toDate, breakdownBy]
+    () => computeSalesAnalytics(fromDate, toDate, breakdownBy, allOrders),
+    [fromDate, toDate, breakdownBy, allOrders]
   );
 
   const paymentMethodTotals = useMemo(() => {
-    const pm = computeSalesAnalytics(fromDate, toDate, 'Payment method');
+    const pm = computeSalesAnalytics(fromDate, toDate, 'Payment method', allOrders);
     const totals: Record<'GCash' | 'Maya' | 'Cash on Delivery' | 'Cash', number> = {
       GCash: 0,
       Maya: 0,
@@ -53,7 +65,7 @@ export function Reports() {
       else if (k === 'cash') totals.Cash += row.revenue;
     }
     return totals;
-  }, [fromDate, toDate]);
+  }, [fromDate, toDate, allOrders]);
 
   const products = getProducts();
   const threshold = getStoreSettings().receipt.lowStockThreshold;

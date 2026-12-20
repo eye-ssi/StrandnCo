@@ -1,5 +1,5 @@
 import { getProducts } from './productService';
-import { getOnlineOrders, getRefunds } from './orderService';
+import { getOnlineOrders, getRefunds, ManagedOrder } from './orderService';
 import { getWalkInSales } from './salesService';
 import { getBatchDeductions } from './batchService';
 
@@ -63,7 +63,8 @@ export interface SalesAnalyticsResult {
 export function computeSalesAnalytics(
   fromDate: string,
   toDate: string,
-  breakdownBy: BreakdownType
+  breakdownBy: BreakdownType,
+  externalOrders?: ManagedOrder[]
 ): SalesAnalyticsResult {
   const products = getProducts();
   const deductions = getBatchDeductions();
@@ -76,7 +77,19 @@ export function computeSalesAnalytics(
     return true;
   };
 
-  const onlineOrders = getOnlineOrders().filter(
+  const mergedOrderMap = new Map<string, ManagedOrder>();
+  for (const o of getOnlineOrders()) {
+    mergedOrderMap.set(o.id, o);
+  }
+  if (Array.isArray(externalOrders)) {
+    for (const o of externalOrders) {
+      if (!mergedOrderMap.has(o.id)) {
+        mergedOrderMap.set(o.id, o);
+      }
+    }
+  }
+
+  const onlineOrders = Array.from(mergedOrderMap.values()).filter(
     (o) => (o.status === 'Delivered' || o.status === 'Refunded') && isInRange(o.createdAt)
   );
 

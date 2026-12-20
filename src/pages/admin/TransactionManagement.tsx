@@ -16,7 +16,7 @@ import {
   PaymentStatus,
   refundOnlineOrder,
   rejectOnlineOrder,
-  syncOrdersFromSupabase,
+  fetchAllOrdersForAnalytics,
 } from '@/lib/orderService';
 
 const PAYMENT_STATUS_BADGE: Record<PaymentStatus, string> = {
@@ -54,10 +54,10 @@ export function TransactionManagement() {
 
   useEffect(() => {
     const refresh = () => {
-      void syncOrdersFromSupabase().then((list) => setOrders(list));
+      void fetchAllOrdersForAnalytics().then((list) => setOrders(list));
     };
     refresh();
-    const interval = setInterval(refresh, 5000);
+    const interval = setInterval(refresh, 10000);
     const onStorage = () => setOrders(getOnlineOrders());
     window.addEventListener('storage', onStorage);
     return () => {

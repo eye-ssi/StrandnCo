@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import AdminLayout from '@/components/admin/AdminLayout';
 import { useAuth } from '@/context/AuthContext';
 import { getProducts } from '@/lib/productService';
-import { getOnlineOrders } from '@/lib/orderService';
+import { fetchAllOrdersForAnalytics, getOnlineOrders, ManagedOrder } from '@/lib/orderService';
 import { getWalkInSales } from '@/lib/salesService';
 import { getStoreSettings } from '@/lib/storeSettings';
 import { getOpenInquiriesCount } from '@/lib/feedbackService';
@@ -21,16 +21,27 @@ export function Dashboard() {
   const [period, setPeriod] = useState<PeriodKey>('Month');
 
   const products = getProducts();
-  const onlineOrders = getOnlineOrders();
+  const [analyticsOrders, setAnalyticsOrders] = useState<ManagedOrder[]>(() => getOnlineOrders());
+  const onlineOrders = analyticsOrders;
   const walkInSales = getWalkInSales();
   const threshold = getStoreSettings().receipt.lowStockThreshold;
+
+  useEffect(() => {
+    let active = true;
+    void fetchAllOrdersForAnalytics().then((list) => {
+      if (active) setAnalyticsOrders(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const todayStr = toManilaDateStr(new Date());
   const { fromDate, toDate } = useMemo(() => getPeriodDateRange(period), [period]);
 
   const metrics = useMemo(() => {
-    const dateAnalytics = computeSalesAnalytics(fromDate, toDate, 'Date');
-    const catAnalytics = computeSalesAnalytics(fromDate, toDate, 'Category');
+    const dateAnalytics = computeSalesAnalytics(fromDate, toDate, 'Date', analyticsOrders);
+    const catAnalytics = computeSalesAnalytics(fromDate, toDate, 'Category', analyticsOrders);
     return {
       revenue: dateAnalytics.revenue,
       grossProfit: dateAnalytics.grossProfit,
@@ -41,7 +52,7 @@ export function Dashboard() {
       salesOverTime: dateAnalytics.breakdown.map((b) => [b.group, b.revenue] as [string, number]),
       salesByCategory: catAnalytics.breakdown.map((b) => [b.group, b.unitsSold] as [string, number]),
     };
-  }, [fromDate, toDate]);
+  }, [fromDate, toDate, analyticsOrders]);
 
   // Attention & Staff metrics
   const placedOrders = onlineOrders.filter((o) => o.status === 'Placed');

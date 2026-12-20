@@ -1109,3 +1109,105 @@ export async function syncOrdersFromSupabase(): Promise<ManagedOrder[]> {
   return ordersSyncInFlight;
 }
 
+function mapRemoteOrderToManaged(s: any, existing?: ManagedOrder): ManagedOrder {
+  const rawStatus = String(s.status || 'pending').toLowerCase();
+  const mappedOrderStatus: FulfillmentStatus =
+    rawStatus === 'cancelled'
+      ? existing?.orderStatus === 'rejected'
+        ? 'rejected'
+        : 'cancelled'
+      : rawStatus === 'rejected'
+        ? 'rejected'
+        : rawStatus === 'delivered' || rawStatus === 'completed'
+          ? 'completed'
+          : rawStatus === 'shipped'
+            ? 'ready_for_delivery'
+            : rawStatus === 'processing' || rawStatus === 'packed'
+              ? existing?.orderStatus === 'accepted'
+                ? 'accepted'
+                : 'preparing'
+              : rawStatus === 'accepted'
+                ? 'accepted'
+                : 'pending';
+  const mappedStatus = mapLegacyStatus(rawStatus);
+  const mappedPayStatus = (s.payment_status || 'unpaid') as PaymentStatus;
+
+  return normalizeOrder({
+    id: s.id,
+    customerId: s.customer_id || existing?.customerId || `cust-${s.id}`,
+    customerName: s.customer_name || existing?.customerName || 'Customer',
+    items: Array.isArray(s.items) ? s.items : existing?.items || [],
+    subtotal: Number(s.subtotal ?? s.total ?? existing?.subtotal ?? 0),
+    total: Number(s.total ?? s.subtotal ?? existing?.total ?? 0),
+    status: mappedStatus,
+    orderStatus: mappedOrderStatus,
+    paymentMethod: normalizePaymentMethod(s.payment_method),
+    paymentStatus: mappedPayStatus,
+    paymentReference: s.paymongo_checkout_id || existing?.paymentReference || null,
+    amountPaid: s.amount_paid ?? existing?.amountPaid ?? null,
+    paidAt: s.paid_at || existing?.paidAt || null,
+    orderType: 'online',
+    gcashRef: s.gcash_ref || existing?.gcashRef || '',
+    deliveryAddress: s.delivery_address || existing?.deliveryAddress || '',
+    courier: s.courier || existing?.courier || 'J&T Express',
+    trackingNumber: s.tracking_number || existing?.trackingNumber || '',
+    createdAt: s.created_at || existing?.createdAt || new Date().toISOString(),
+  });
+}
+
+let analyticsOrdersCache: { at: number; data: ManagedOrder[] } | null = null;
+let analyticsOrdersInFlight: Promise<ManagedOrder[]> | null = null;
+
+export async function fetchAllOrdersForAnalytics(): Promise<ManagedOrder[]> {
+  if (analyticsOrdersCache && Date.now() - analyticsOrdersCache.at < 30000) {
+    return analyticsOrdersCache.data;
+  }
+  if (analyticsOrdersInFlight) return analyticsOrdersInFlight;
+
+  analyticsOrdersInFlight = (async () => {
+    try {
+      let remoteRows: any[] = [];
+      if (typeof fetch === 'function') {
+        const res = await fetch('/api/orders-sync?includeSeed=true&limit=2500');
+        if (res.ok) {
+          const json = await res.json();
+          if (Array.isArray(json?.orders)) {
+            remoteRows = json.orders;
+          }
+        }
+      }
+
+      if (remoteRows.length === 0 && isSupabaseConfigured && supabase) {
+        const { data } = await supabase
+          .from('orders')
+          .select(
+            'id, customer_id, customer_name, items, subtotal, total, status, payment_method, payment_status, gcash_ref, delivery_address, courier, tracking_number, paymongo_checkout_id, amount_paid, paid_at, created_at'
+          )
+          .order('created_at', { ascending: false })
+          .limit(2500);
+        if (Array.isArray(data)) {
+          remoteRows = data;
+        }
+      }
+
+      const localMap = new Map(getOnlineOrders().map((o) => [o.id, o]));
+      const merged = new Map(localMap);
+      for (const row of remoteRows) {
+        if (!row?.id) continue;
+        merged.set(row.id, mapRemoteOrderToManaged(row, localMap.get(row.id)));
+      }
+      const result = Array.from(merged.values()).sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+      analyticsOrdersCache = { at: Date.now(), data: result };
+      return result;
+    } catch {
+      return getOnlineOrders();
+    } finally {
+      analyticsOrdersInFlight = null;
+    }
+  })();
+
+  return analyticsOrdersInFlight;
+}
+

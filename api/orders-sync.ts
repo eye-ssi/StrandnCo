@@ -16,15 +16,21 @@ export default async function handler(req: any, res: any) {
   }
 
   if (req.method === 'GET') {
-    const { data, error } = await supabase
+    const includeSeed = String(req.query?.includeSeed || '').toLowerCase() === 'true';
+    const rawLimit = Number(req.query?.limit || (includeSeed ? 2500 : 250));
+    const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 250, 3000));
+
+    let query = supabase
       .from('orders')
       .select(
         'id, customer_id, customer_name, items, subtotal, total, status, payment_method, payment_status, gcash_ref, delivery_address, courier, tracking_number, paymongo_checkout_id, amount_paid, paid_at, created_at'
-      )
-      .not('id', 'ilike', 'SEED-%')
-      .not('customer_name', 'ilike', 'SEED-%')
-      .order('created_at', { ascending: false })
-      .limit(250);
+      );
+
+    if (!includeSeed) {
+      query = query.not('id', 'ilike', 'SEED-%').not('customer_name', 'ilike', 'SEED-%');
+    }
+
+    const { data, error } = await query.order('created_at', { ascending: false }).limit(limit);
 
     if (error) {
       return res.status(500).json({ error: error.message });
