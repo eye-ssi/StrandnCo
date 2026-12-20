@@ -96,11 +96,11 @@ export function Navbar({ minimal }: { minimal?: boolean }) {
 
   return (
     <header className="sticky top-0 z-50 bg-[#FAF7F2]/95 backdrop-blur-md border-b border-[#EBE5DF]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-20">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between h-16 sm:h-20 gap-2">
           {/* Left: Brand Logo */}
-          <Link to="/" className="flex-shrink-0 group">
-            <JacohLogo size={36} />
+          <Link to="/" className="flex-shrink-0 group min-w-0">
+            <JacohLogo size={32} />
           </Link>
 
           {/* Center: Navigation Links (Shop & Brands only) */}
@@ -179,13 +179,13 @@ export function Navbar({ minimal }: { minimal?: boolean }) {
 
           {/* Right: Actions (Search, Cart Bag, Account Profile) */}
           {!isMinimal && (
-            <div className="flex items-center space-x-4">
+            <div className="flex items-center space-x-1 sm:space-x-4 flex-shrink-0">
               {!isLanding && (
                 <>
                   {/* Search Trigger */}
                   <button
                     onClick={() => setSearchOpen(!searchOpen)}
-                    className="p-2 text-[#221C1A]/70 hover:text-[#B86544] transition-colors"
+                    className="p-1.5 sm:p-2 text-[#221C1A]/70 hover:text-[#B86544] transition-colors"
                     title="Search products"
                     aria-label="Search"
                   >
@@ -197,7 +197,7 @@ export function Navbar({ minimal }: { minimal?: boolean }) {
                   {/* Shopping Bag */}
                   <Link
                     to="/cart"
-                    className="relative p-2 text-[#221C1A]/70 hover:text-[#B86544] transition-colors"
+                    className="relative p-1.5 sm:p-2 text-[#221C1A]/70 hover:text-[#B86544] transition-colors"
                     title="Shopping Bag"
                     aria-label="Cart"
                   >
@@ -215,14 +215,14 @@ export function Navbar({ minimal }: { minimal?: boolean }) {
 
               {/* Customer Account */}
               {isAuthenticated && customer ? (
-                <div className="flex items-center space-x-3">
+                <div className="hidden sm:flex items-center space-x-3">
                   <Link
                     to="/orders"
                     className="text-xs font-semibold text-[#221C1A] hover:text-[#B86544] transition-colors"
                   >
                     My Orders
                   </Link>
-                  <div className="hidden sm:flex items-center gap-1.5 text-xs font-medium text-[#221C1A]">
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[#221C1A]">
                     <svg className="w-4 h-4 text-[#B86544]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
                     </svg>
@@ -239,7 +239,7 @@ export function Navbar({ minimal }: { minimal?: boolean }) {
               ) : (
                 <Link
                   to="/login"
-                  className="p-2 text-[#221C1A]/70 hover:text-[#B86544] transition-colors"
+                  className="p-1.5 sm:p-2 text-[#221C1A]/70 hover:text-[#B86544] transition-colors"
                   title="Sign In"
                   aria-label="Account"
                 >
@@ -329,6 +329,41 @@ export function Navbar({ minimal }: { minimal?: boolean }) {
                     </Link>
                   ))}
                 </div>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-[#EBE5DF] space-y-1">
+              {isAuthenticated && customer ? (
+                <>
+                  <div className="px-2 py-2 text-xs text-stone-500">
+                    Signed in as <span className="font-semibold text-[#221C1A]">{customer.name}</span>
+                  </div>
+                  <Link
+                    to="/orders"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="block px-2 py-2.5 text-sm font-medium text-[#221C1A] hover:text-[#B86544]"
+                  >
+                    My Orders
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      logout();
+                    }}
+                    className="w-full text-left px-2 py-2.5 text-sm font-medium text-red-700 hover:bg-red-50 rounded-lg"
+                  >
+                    Logout
+                  </button>
+                </>
+              ) : (
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="block px-2 py-2.5 text-sm font-medium text-[#221C1A] hover:text-[#B86544]"
+                >
+                  Sign In / Register
+                </Link>
               )}
             </div>
           </div>

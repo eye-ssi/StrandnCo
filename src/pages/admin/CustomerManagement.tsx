@@ -322,7 +322,7 @@ export function CustomerManagement() {
                   No purchase history yet.
                 </p>
               ) : (
-                <div className="border border-[#EBE5DF] rounded-xl overflow-hidden">
+                <div className="border border-[#EBE5DF] rounded-xl overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="bg-[#FAF7F2] border-b border-[#EBE5DF] text-[10px] font-bold uppercase text-stone-400">

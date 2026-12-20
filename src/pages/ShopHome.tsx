@@ -231,12 +231,12 @@ export function ShopHome() {
       <Navbar />
 
       {/* ─── Hero Section (matching screenshot 1) ─── */}
-      <section className="bg-[#FAF7F2] pt-12 pb-16 px-4 sm:px-6 lg:px-8 border-b border-[#EBE5DF]">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-12 items-center">
+      <section className="bg-[#FAF7F2] pt-6 pb-8 sm:pt-12 sm:pb-16 px-4 sm:px-6 lg:px-8 border-b border-[#EBE5DF]">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-12 items-center">
           
           {/* Left: Editorial Headline */}
           <div>
-            <h1 className="text-5xl sm:text-6xl lg:text-7xl font-serif font-bold text-[#221C1A] tracking-tight leading-[1.08]">
+            <h1 className="text-4xl sm:text-6xl lg:text-7xl font-serif font-bold text-[#221C1A] tracking-tight leading-[1.08]">
               Hair care that <br />
               <span className="text-[#B86544] font-serif italic font-normal">earns its place</span> <br />
               on your shelf.
@@ -247,12 +247,12 @@ export function ShopHome() {
           </div>
 
           {/* Right: Large JACOH Emblem & Wordmark (Transparent Background) */}
-          <div className="flex items-center justify-center py-6">
+          <div className="flex items-center justify-center py-2 sm:py-6">
             <div className="flex flex-col items-center justify-center text-center">
               <img
                 src="/jacoh-logo.png"
                 alt="JACOH CORP"
-                className="max-h-56 sm:max-h-64 object-contain"
+                className="max-h-36 sm:max-h-64 object-contain"
               />
             </div>
           </div>
@@ -261,9 +261,9 @@ export function ShopHome() {
       </section>
 
       {/* ─── Category Filter Tabs (matching screenshot 2) ─── */}
-      <div className="bg-[#FAF7F2] sticky top-20 z-30 border-b border-[#EBE5DF] px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex space-x-8 overflow-x-auto overflow-y-hidden scrollbar-none">
+      <div className="bg-[#FAF7F2] sticky top-16 sm:top-20 z-30 border-b border-[#EBE5DF] px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-4">
+          <div className="flex space-x-6 sm:space-x-8 overflow-x-auto overflow-y-hidden scrollbar-none">
             {CATEGORIES.map((tab) => {
               const isActive = activeTab === tab;
               return (
@@ -282,7 +282,7 @@ export function ShopHome() {
             })}
           </div>
 
-          <div className="flex items-center gap-4 py-2 flex-shrink-0">
+          <div className="flex items-center justify-between sm:justify-end gap-4 pb-2.5 sm:py-2 flex-shrink-0">
             {queryParam && (
               <div className="flex items-center gap-2 text-xs text-stone-500">
                 <span>Search: &quot;{queryParam}&quot;</span>
@@ -326,7 +326,7 @@ export function ShopHome() {
 
       {/* ─── Product Cards Grid (matching screenshots 2, 3, 4) ─── */}
       <main
-        className={`flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10 transition-all duration-200 ease-out ${
+        className={`flex-1 max-w-7xl mx-auto w-full px-3 sm:px-6 lg:px-8 py-6 sm:py-10 transition-all duration-200 ease-out ${
           isTransitioning ? 'opacity-30 blur-[4px] scale-[0.995]' : 'opacity-100 blur-0 scale-100'
         }`}
       >
@@ -343,16 +343,16 @@ export function ShopHome() {
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6">
               {paginatedProducts.map((product) => {
               return (
                 <div
                   key={product.id}
-                  className="group bg-white rounded-xl border border-[#EBE5DF] p-4 flex flex-col justify-between hover:shadow-md transition-all duration-200"
+                  className="group bg-white rounded-xl border border-[#EBE5DF] p-3 sm:p-4 flex flex-col justify-between hover:shadow-md transition-all duration-200"
                 >
                   <Link to={`/product/${product.id}`} className="block">
                     {/* Clean white photo canvas */}
-                    <div className="relative aspect-square w-full rounded-lg bg-white overflow-hidden flex items-center justify-center p-2">
+                    <div className="relative aspect-square w-full rounded-lg bg-white overflow-hidden flex items-center justify-center p-1.5 sm:p-2">
                       <img
                         src={product.images[0] || '/products/placeholder.svg'}
                         alt={product.name}
@@ -367,27 +367,27 @@ export function ShopHome() {
                     </div>
 
                     {/* Metadata */}
-                    <div className="mt-4">
-                      <p className="text-[10px] font-bold tracking-widest text-stone-400 uppercase">
+                    <div className="mt-2.5 sm:mt-4">
+                      <p className="text-[9px] sm:text-[10px] font-bold tracking-widest text-stone-400 uppercase truncate">
                         {product.category}
                       </p>
-                      <h3 className="text-sm font-bold text-[#1C1917] mt-1 line-clamp-1 group-hover:text-[#B86544] transition-colors">
+                      <h3 className="text-xs sm:text-sm font-bold text-[#1C1917] mt-1 line-clamp-2 sm:line-clamp-1 group-hover:text-[#B86544] transition-colors">
                         {product.name}
                       </h3>
-                      <p className="text-xs text-stone-400 mt-0.5">
+                      <p className="text-[11px] sm:text-xs text-stone-400 mt-0.5 truncate">
                         {product.weight}
                       </p>
-                      <p className={`text-[11px] font-semibold mt-1 ${product.stock <= 0 ? 'text-red-600' : 'text-stone-500'}`}>
+                      <p className={`text-[10px] sm:text-[11px] font-semibold mt-1 ${product.stock <= 0 ? 'text-red-600' : 'text-stone-500'}`}>
                         {product.stock <= 0 ? 'Out of Stock' : `${product.stock} in stock`}
                       </p>
                     </div>
                   </Link>
 
                   {/* Price & Add Button */}
-                  <div className="mt-4 pt-3 flex items-center justify-between border-t border-stone-100">
-                    <div className="text-xs text-stone-500">
+                  <div className="mt-3 sm:mt-4 pt-2.5 sm:pt-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-t border-stone-100">
+                    <div className="text-[11px] sm:text-xs text-stone-500">
                       {product.hasVariants && <span>From </span>}
-                      <span className="text-sm font-bold text-[#1C1917]">
+                      <span className="text-xs sm:text-sm font-bold text-[#1C1917]">
                         ₱{product.price.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
@@ -395,7 +395,7 @@ export function ShopHome() {
                     <button
                       onClick={(e) => handleAdd(product, e)}
                       disabled={product.stock <= 0}
-                      className={`border rounded-lg px-3 py-1.5 text-xs font-medium flex items-center gap-1.5 transition-all ${
+                      className={`w-full sm:w-auto justify-center border rounded-lg px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-medium flex items-center gap-1.5 transition-all ${
                         product.stock <= 0
                           ? 'border-stone-200 text-stone-400 bg-stone-50 cursor-not-allowed'
                           : addedId === product.id

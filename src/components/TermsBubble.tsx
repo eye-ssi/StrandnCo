@@ -19,10 +19,11 @@ export function TermsBubble() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open Terms and Conditions"
-        className="fixed bottom-5 left-5 z-40 inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-white border border-[#EBE5DF] shadow-md hover:shadow-lg hover:border-[#B86544] text-xs font-semibold text-[#221C1A] transition-all"
+        className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40 inline-flex items-center gap-1.5 sm:gap-2 px-2.5 py-2 sm:px-3.5 sm:py-2.5 rounded-full bg-white/95 backdrop-blur-sm border border-[#EBE5DF] shadow-md hover:shadow-lg hover:border-[#B86544] text-[11px] sm:text-xs font-semibold text-[#221C1A] transition-all"
       >
         <FileText className="w-3.5 h-3.5 text-[#B86544]" aria-hidden="true" />
-        <span>Terms &amp; Conditions</span>
+        <span className="hidden sm:inline">Terms &amp; Conditions</span>
+        <span className="sm:hidden">Terms</span>
       </button>
 
       {open && (

@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Bell, AlertTriangle, AlertCircle } from 'lucide-react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { Bell, AlertTriangle, AlertCircle, Menu } from 'lucide-react';
 import { AdminSidebar } from './AdminSidebar';
 import { useAuth } from '@/context/AuthContext';
 import { getProducts } from '@/lib/productService';
@@ -16,8 +16,10 @@ import {
 export function AdminLayout({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const isOwner = user?.role === 'owner';
 
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showNotifs, setShowNotifs] = useState(false);
   const [liveTick, setLiveTick] = useState(0);
@@ -25,6 +27,10 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
   const prevPendingRef = useRef<number>(
     getOnlineOrders().filter((o) => o.orderStatus === 'pending').length
   );
+
+  useEffect(() => {
+    setMobileSidebarOpen(false);
+  }, [location.pathname]);
 
   useEffect(() => {
     checkAndRunScheduledSync();
@@ -99,12 +105,24 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-gray-50">
-      <AdminSidebar />
+      <AdminSidebar
+        mobileOpen={mobileSidebarOpen}
+        onClose={() => setMobileSidebarOpen(false)}
+      />
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="bg-white border-b border-[#EBE5DF] px-6 py-3 flex items-center justify-between gap-4">
+        <header className="bg-white border-b border-[#EBE5DF] px-3 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
+          <button
+            type="button"
+            onClick={() => setMobileSidebarOpen(true)}
+            className="md:hidden p-2 rounded-xl border border-[#EBE5DF] text-stone-600 hover:bg-[#FAF7F2] flex-shrink-0"
+            aria-label="Open navigation menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+
           {/* Global Search */}
-          <div className="relative flex-1 max-w-md">
+          <div className="relative flex-1 min-w-0 max-w-md">
             <input
               type="text"
               value={searchQuery}
@@ -157,7 +175,7 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
             </button>
 
             {showNotifs && (
-              <div className="absolute right-0 mt-2 w-80 bg-white border border-[#EBE5DF] rounded-2xl shadow-xl z-40 p-4 space-y-3">
+              <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 sm:w-80 bg-white border border-[#EBE5DF] rounded-2xl shadow-xl z-40 p-4 space-y-3">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-bold uppercase tracking-wider text-stone-400">
                     New Orders ({pendingOrders.length})
@@ -235,17 +253,17 @@ export function AdminLayout({ children }: { children: React.ReactNode }) {
 
           <Link
             to="/admin/settings"
-            className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#EBE5DF] hover:bg-[#FAF7F2] text-xs font-semibold text-[#221C1A]"
+            className="flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-xl border border-[#EBE5DF] hover:bg-[#FAF7F2] text-xs font-semibold text-[#221C1A] flex-shrink-0"
           >
             <span className="w-5 h-5 rounded-full bg-[#B86544] text-white flex items-center justify-center text-[10px] font-bold">
               {(user?.name || 'U').charAt(0).toUpperCase()}
             </span>
-            <span>{user?.name || 'My Profile'}</span>
+            <span className="hidden sm:inline">{user?.name || 'My Profile'}</span>
           </Link>
           </div>
         </header>
 
-        <main className="flex-1 p-6 overflow-auto">
+        <main className="flex-1 p-3 sm:p-6 overflow-x-hidden">
           {newOrderToast && (
             <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 flex items-center justify-between text-xs font-semibold text-amber-900">
               <span>{newOrderToast}</span>

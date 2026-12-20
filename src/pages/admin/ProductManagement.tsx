@@ -188,7 +188,7 @@ export default function ProductManagement() {
               setCategory(e.target.value);
               setPage(1);
             }}
-            className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7B1F3A]/30 focus:border-[#7B1F3A] min-w-[160px]"
+            className="w-full sm:w-auto sm:min-w-[160px] px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7B1F3A]/30 focus:border-[#7B1F3A]"
           >
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
@@ -202,7 +202,7 @@ export default function ProductManagement() {
               setStatusFilter(e.target.value as "All" | "Active" | "Inactive");
               setPage(1);
             }}
-            className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7B1F3A]/30 focus:border-[#7B1F3A] min-w-[140px]"
+            className="w-full sm:w-auto sm:min-w-[140px] px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7B1F3A]/30 focus:border-[#7B1F3A]"
           >
             <option value="All">All Status</option>
             <option value="Active">Active</option>
@@ -214,7 +214,7 @@ export default function ProductManagement() {
               setSortBy(e.target.value as "newest" | "oldest" | "name-asc");
               setPage(1);
             }}
-            className="px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7B1F3A]/30 focus:border-[#7B1F3A] min-w-[150px]"
+            className="w-full sm:w-auto sm:min-w-[150px] px-3 py-2 border border-gray-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#7B1F3A]/30 focus:border-[#7B1F3A]"
           >
             <option value="newest">Newest</option>
             <option value="oldest">Oldest</option>

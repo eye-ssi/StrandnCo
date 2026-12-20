@@ -14,6 +14,7 @@ import {
   Clock,
   Settings,
   LogOut,
+  X,
   LucideIcon,
 } from 'lucide-react';
 import { JacohTulipIcon } from '@/components/JacohLogo';
@@ -51,7 +52,12 @@ const STAFF_NAV_ITEMS: NavItem[] = [
   { label: 'Inventory', href: '/admin/inventory',    icon: Boxes },
 ];
 
-export function AdminSidebar() {
+interface AdminSidebarProps {
+  mobileOpen?: boolean;
+  onClose?: () => void;
+}
+
+export function AdminSidebar({ mobileOpen = false, onClose }: AdminSidebarProps) {
   const { pathname } = useLocation();
   const { user } = useAuth();
   const isOwner = user?.role === 'owner';
@@ -78,19 +84,43 @@ export function AdminSidebar() {
   }, []);
 
   return (
-    <aside className="w-64 bg-white border-r border-[#EBE5DF] min-h-screen flex flex-col flex-shrink-0">
-      {/* Header / Logo */}
-      <div className="px-6 py-5 border-b border-[#EBE5DF] flex items-center gap-3">
-        <JacohTulipIcon size={28} />
-        <div>
-          <p className="text-[#221C1A] font-serif font-bold text-lg tracking-tight leading-none">
-            Strand &amp; Co.
-          </p>
-          <p className="text-[9px] text-[#B86544] mt-0.5 uppercase tracking-widest font-bold">
-            {isOwner ? 'JACOH OWNER' : 'JACOH STAFF'}
-          </p>
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/40 md:hidden"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white border-r border-[#EBE5DF] min-h-screen flex flex-col flex-shrink-0 transform transition-transform duration-200 ease-out md:static md:translate-x-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
+        }`}
+      >
+        {/* Header / Logo */}
+        <div className="px-6 py-5 border-b border-[#EBE5DF] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <JacohTulipIcon size={28} />
+            <div>
+              <p className="text-[#221C1A] font-serif font-bold text-lg tracking-tight leading-none">
+                Strand &amp; Co.
+              </p>
+              <p className="text-[9px] text-[#B86544] mt-0.5 uppercase tracking-widest font-bold">
+                {isOwner ? 'JACOH OWNER' : 'JACOH STAFF'}
+              </p>
+            </div>
+          </div>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="md:hidden p-1.5 rounded-lg text-stone-500 hover:text-[#221C1A] hover:bg-[#FAF7F2]"
+              aria-label="Close sidebar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
-      </div>
 
       {/* Navigation */}
       <nav className="flex-1 py-4 flex flex-col gap-0.5">
@@ -101,6 +131,7 @@ export function AdminSidebar() {
             <Link
               key={item.href}
               to={item.href}
+              onClick={onClose}
               className={`flex items-center gap-3 px-4 py-2.5 text-xs font-semibold mx-3 rounded-xl transition-all ${
                 isActive
                   ? 'bg-[#B86544] text-white shadow-xs'
@@ -136,6 +167,7 @@ export function AdminSidebar() {
       <div className="px-3 py-3 border-t border-[#EBE5DF] flex flex-col gap-1">
         <Link
           to="/admin/logout"
+          onClick={onClose}
           className={`flex items-center gap-3 px-4 py-2 text-xs font-semibold rounded-xl transition-all ${
             pathname.includes('/admin/logout')
               ? 'bg-[#B86544] text-white shadow-xs'
@@ -151,12 +183,14 @@ export function AdminSidebar() {
       <div className="p-4 border-t border-[#EBE5DF]">
         <Link
           to="/"
+          onClick={onClose}
           className="block text-center text-xs font-semibold text-[#B86544] hover:underline"
         >
           ← Return to Storefront
         </Link>
       </div>
     </aside>
+    </>
   );
 }
 

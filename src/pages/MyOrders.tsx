@@ -245,7 +245,7 @@ export function MyOrders() {
       <Navbar />
 
       <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-10">
-        <div className="flex items-center justify-between gap-4 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-6">
           <div>
             <h1 className="text-3xl font-serif font-bold text-[#221C1A]">My Orders</h1>
             <p className="text-xs text-stone-500 mt-1">
@@ -315,7 +315,7 @@ export function MyOrders() {
                     </p>
                   </div>
 
-                  <div className="text-right space-y-2">
+                  <div className="w-full sm:w-auto text-left sm:text-right space-y-2">
                     <div>
                       <p className="text-[11px] text-stone-400 uppercase font-semibold">Total</p>
                       <p className="text-base font-extrabold text-[#B86544]">
@@ -323,7 +323,7 @@ export function MyOrders() {
                       </p>
                     </div>
                     {order.orderStatus === 'pending' && order.paymentStatus !== 'paid' && (
-                      <div className="flex items-center justify-end gap-2">
+                      <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2">
                         {order.paymentMethod !== 'cod' && (
                           <button
                             type="button"

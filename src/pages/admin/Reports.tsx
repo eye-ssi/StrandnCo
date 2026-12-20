@@ -357,7 +357,7 @@ export function Reports() {
                 Export inventory CSV
               </button>
             </div>
-            <div className="grid grid-cols-3 gap-3 text-center">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
               <div className="bg-[#FAF7F2] rounded-xl p-3">
                 <p className="text-[10px] font-bold uppercase text-stone-400">Total Units</p>
                 <p className="text-lg font-bold text-[#221C1A] mt-1">{inventoryHealth.totalUnits}</p>

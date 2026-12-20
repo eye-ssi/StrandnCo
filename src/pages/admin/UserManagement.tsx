@@ -84,7 +84,7 @@ export function UserManagement() {
 
         {/* One-time temporary password banner */}
         {tempPasswordBanner && (
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 flex items-center justify-between gap-4">
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="text-xs text-emerald-900">
               <p className="font-bold">Staff account created for {tempPasswordBanner.email}</p>
               <p className="mt-1">

@@ -10,10 +10,13 @@
   --dark: #221C1A;
 }
 
+html,
 body {
   background-color: #FAF7F2;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   color: #221C1A;
+  overflow-x: hidden;
+  max-width: 100%;
 }
 
 * {
