@@ -19,6 +19,8 @@ export default async function handler(req: any, res: any) {
     const { data, error } = await supabase
       .from('customers')
       .select('id, name, email, phone, address, city, postal_code, total_orders, total_spent, created_at')
+      .not('id', 'ilike', 'SEED-%')
+      .not('name', 'ilike', 'SEED-%')
       .order('created_at', { ascending: false })
       .limit(500);
 

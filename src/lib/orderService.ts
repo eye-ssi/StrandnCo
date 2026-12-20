@@ -994,13 +994,28 @@ export async function syncOrdersFromSupabase(): Promise<ManagedOrder[]> {
         }
       }
 
+      const rawExisting = getOnlineOrders();
+      const cleanedExisting = rawExisting.filter(
+        (o) =>
+          !o.id.toUpperCase().startsWith('SEED-') &&
+          !o.customerName.toUpperCase().startsWith('SEED-')
+      );
+      if (cleanedExisting.length !== rawExisting.length) {
+        saveOnlineOrders(cleanedExisting);
+      }
+
       if (remoteRows.length > 0) {
-        const existingList = getOnlineOrders();
-        const byId = new Map(existingList.map((o) => [o.id, o]));
+        const byId = new Map(cleanedExisting.map((o) => [o.id, o]));
         let changed = false;
 
         for (const s of remoteRows) {
           if (!s?.id) continue;
+          if (
+            String(s.id).toUpperCase().startsWith('SEED-') ||
+            String(s.customer_name || '').toUpperCase().startsWith('SEED-')
+          ) {
+            continue;
+          }
           const existing = byId.get(s.id);
           const rawStatus = String(s.status || 'pending').toLowerCase();
           const mappedOrderStatus: FulfillmentStatus =

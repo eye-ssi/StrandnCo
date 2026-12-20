@@ -21,6 +21,8 @@ export default async function handler(req: any, res: any) {
       .select(
         'id, customer_id, customer_name, items, subtotal, total, status, payment_method, payment_status, gcash_ref, delivery_address, courier, tracking_number, paymongo_checkout_id, amount_paid, paid_at, created_at'
       )
+      .not('id', 'ilike', 'SEED-%')
+      .not('customer_name', 'ilike', 'SEED-%')
       .order('created_at', { ascending: false })
       .limit(250);
 
