@@ -21,7 +21,7 @@ export function CustomerManagement() {
       });
     };
     pull();
-    const timer = setInterval(pull, 10000);
+    const timer = setInterval(pull, 5000);
     return () => {
       active = false;
       clearInterval(timer);

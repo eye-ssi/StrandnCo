@@ -261,17 +261,19 @@ export async function syncCustomersFromSupabase(): Promise<ManagedCustomer[]> {
         existingLocal = [];
       }
 
-      const byEmail = new Map<string, any>();
+      const localByEmail = new Map<string, any>();
       for (const c of existingLocal) {
         const key = String(c.email || c.id || '').trim().toLowerCase();
-        if (key) byEmail.set(key, c);
+        if (key) localByEmail.set(key, c);
       }
 
+      // Put Supabase remote rows first (already ordered newest-first) so new signups appear at the top
+      const ordered = new Map<string, any>();
       for (const r of remoteRows) {
         const key = String(r.email || r.id || '').trim().toLowerCase();
         if (!key) continue;
-        const prev = byEmail.get(key) || {};
-        byEmail.set(key, {
+        const prev = localByEmail.get(key) || {};
+        ordered.set(key, {
           ...prev,
           id: r.id || prev.id,
           name: r.name || prev.name || '',
@@ -282,8 +284,13 @@ export async function syncCustomersFromSupabase(): Promise<ManagedCustomer[]> {
           postalCode: r.postal_code || prev.postalCode || '',
         });
       }
+      for (const [key, prev] of localByEmail.entries()) {
+        if (!ordered.has(key)) {
+          ordered.set(key, prev);
+        }
+      }
 
-      localStorage.setItem(REGISTERED_KEY, JSON.stringify(Array.from(byEmail.values())));
+      localStorage.setItem(REGISTERED_KEY, JSON.stringify(Array.from(ordered.values())));
     }
   } catch {
     // Keep local fallback when offline
