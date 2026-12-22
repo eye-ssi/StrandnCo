@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import AdminLayout from '@/components/admin/AdminLayout';
+import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import {
   addWalkInCustomer,
   CustomerStatus,
@@ -22,9 +23,31 @@ export function CustomerManagement() {
     };
     pull();
     const timer = setInterval(pull, 5000);
+    window.addEventListener('focus', pull);
+    window.addEventListener('storage', pull);
+
+    const channel =
+      isSupabaseConfigured && supabase
+        ? supabase
+            .channel('customers-realtime')
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'customers' },
+              () => {
+                pull();
+              }
+            )
+            .subscribe()
+        : null;
+
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener('focus', pull);
+      window.removeEventListener('storage', pull);
+      if (channel && supabase) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, []);
   const [search, setSearch] = useState('');

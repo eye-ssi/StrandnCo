@@ -116,6 +116,22 @@ export default function UserRegister() {
       if (!success) {
         throw new Error("This email is already registered. Please sign in.");
       }
+
+      // Ensure the customer row is pushed to Supabase before navigating away
+      try {
+        await fetch("/api/customer-sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: form.fullName.trim(),
+            email: form.email.trim().toLowerCase(),
+            phone: form.phone.trim(),
+          }),
+        });
+      } catch {
+        // Non-blocking fallback
+      }
+
       navigate("/");
     } catch (err: any) {
       setServerError(err?.message || "Registration failed. Please try again.");

@@ -189,6 +189,7 @@ export const CustomerAuthProvider: React.FC<{ children: React.ReactNode }> = ({ 
       void fetch('/api/customer-sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
         body: JSON.stringify({
           id: newCustomer.id,
           name: newCustomer.name,
