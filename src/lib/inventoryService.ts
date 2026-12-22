@@ -200,6 +200,24 @@ function mapSupabaseSupplier(row: Record<string, unknown>): Supplier {
 }
 
 export async function syncSuppliersFromSupabase(): Promise<Supplier[]> {
+  try {
+    if (typeof fetch === 'function') {
+      const res = await fetch('/api/suppliers-sync');
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.suppliers)) {
+          const mapped = json.suppliers.map((row: Record<string, unknown>) =>
+            mapSupabaseSupplier(row)
+          );
+          localStorage.setItem(SUPPLIERS_KEY, JSON.stringify(mapped));
+          return mapped;
+        }
+      }
+    }
+  } catch {
+    // Fall back to direct Supabase query
+  }
+
   if (!supabase) return getSuppliers();
   const { data, error } = await supabase
     .from('suppliers')
