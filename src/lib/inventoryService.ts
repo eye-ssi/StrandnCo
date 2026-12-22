@@ -202,7 +202,7 @@ function mapSupabaseSupplier(row: Record<string, unknown>): Supplier {
 export async function syncSuppliersFromSupabase(): Promise<Supplier[]> {
   try {
     if (typeof fetch === 'function') {
-      const res = await fetch('/api/suppliers-sync');
+      const res = await fetch('/api/orders-sync?resource=suppliers');
       if (res.ok) {
         const json = await res.json();
         if (Array.isArray(json?.suppliers)) {

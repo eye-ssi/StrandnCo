@@ -16,6 +16,21 @@ export default async function handler(req: any, res: any) {
   }
 
   if (req.method === 'GET') {
+    if (String(req.query?.resource || '').toLowerCase() === 'suppliers') {
+      const { data, error } = await supabase
+        .from('suppliers')
+        .select(
+          'id, name, contact_person, phone, email, address, province, city, barangay, street, zip, inbound_courier, linked_brands, is_test'
+        )
+        .eq('is_test', false)
+        .order('name');
+
+      if (error) {
+        return res.status(500).json({ error: error.message });
+      }
+      return res.status(200).json({ ok: true, suppliers: data || [] });
+    }
+
     const includeSeed = String(req.query?.includeSeed || '').toLowerCase() === 'true';
     const rawLimit = Number(req.query?.limit || (includeSeed ? 2500 : 250));
     const limit = Math.max(1, Math.min(Number.isFinite(rawLimit) ? rawLimit : 250, 3000));
