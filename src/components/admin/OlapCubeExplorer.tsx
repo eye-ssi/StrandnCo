@@ -1032,12 +1032,6 @@ export function OlapCubeExplorer() {
               </div>
             </div>
           )}
-
-          {/* Missing fields notice */}
-          <div className="rounded-xl border border-[#EBE5DF] bg-[#FAF7F2] px-4 py-3 text-[11px] text-[#6B5D54]">
-            <span className="font-semibold text-[#221C1A]">Schema notes:</span>{' '}
-            {OLAP_CONFIG.missingFields.map((m) => `${m.field} (${m.reason})`).join(' · ')}
-          </div>
         </>
       )}
     </div>
